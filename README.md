@@ -25,7 +25,7 @@ $env:PG_DOCKER_TESTS = '1'
 uv run pytest -q -m docker
 ```
 
-The CLI returns nonzero when controls fail or infrastructure is unavailable. Reports are created exclusively: choose a new output filename for another run. Gold must pass; empty and bad submissions must fail. These are synthetic controls, not benchmark scores. The default image tag is mutable; use `--image python@sha256:...` to pin an image for recorded experiments.
+Report rows include per-test outcomes (`cases`) and the scorer runner hash; a task resolves only when every case passes and the exit code is 0. The CLI returns nonzero when controls fail or infrastructure is unavailable. Reports are created exclusively: choose a new output filename for another run. Gold must pass; empty and bad submissions must fail. These are synthetic controls, not benchmark scores. The default image tag is mutable; use `--image python@sha256:...` to pin an image for recorded experiments.
 
 This slice accepts allowlisted full-file replacements rather than general unified diffs. It executes submitted Python only inside Docker. The containers use resource limits, read-only mounts/root filesystem, a non-root UID, no network, and dropped capabilities, following the [Docker run reference](https://docs.docker.com/reference/cli/docker/container/run/). Docker is a development boundary, not a validated hostile-code isolation guarantee. Public/untrusted workloads remain gated on runtime validation and hardening.
 
