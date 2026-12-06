@@ -1,0 +1,28 @@
+# Implementation status — 6 December 2026
+
+Implementation authorized by the owner's latest request; this supersedes the earlier learning-only next step. Source: supplied portfolio brief, with the Proving Ground section preserved in `resources/SOURCE_BRIEF.md`.
+
+Repository: `https://github.com/ompatelz/Proving-Ground`. The local folder has its own Git boundary and uses review branch `feat/synthetic-evaluation-harness` based on the existing README-only `main` commit. Merge requires passing CI and review.
+
+## Implemented
+
+- Installable Python package and CLI, locked development dependencies, Ruff, strict mypy and pytest configuration.
+- Immutable task and submission contracts, canonical task hashes and task/agent/seed trial identities.
+- Synthetic addition task with gold, empty and bad mock submissions; protected-path, traversal, duplicate and replacement-size validation.
+- Fresh Docker scorer: trusted scorer is mounted separately from patched workspace, network denied, non-root, read-only filesystem, capped CPU/memory/PIDs/time, no provider credentials. Submitted code is never executed on the host.
+- CLI JSON report with synthetic label, input hash, trial IDs and explicit infrastructure statuses; existing reports are preserved.
+- Cross-platform quality CI and Linux container-control CI prepared for a future repository.
+
+## Verification performed
+
+On Windows with isolated CPython 3.12.9: `uv run pytest -q` yielded **14 passed, 3 skipped**. `uv run ruff check .`, `uv run ruff format --check .`, and `uv run mypy src` passed. Three real Docker control cases are opt-in and were skipped because the Docker Linux engine pipe is absent.
+
+The first CLI attempt exposed Docker connection failure misclassification (exit 1). Added an explicit readiness check; engine unavailability must report infrastructure failure, never an agent-quality outcome. The earlier report is retained locally as failed development evidence.
+
+## Limitations and next work
+
+No real container success, public benchmark, paid provider, Anvil adapter, database, worker lease/recovery, API, statistics, dashboard or CI execution is claimed. The initial slice is partial Phase 1; Gate A is not passed until real gold/negative container controls succeed.
+
+Current adapter uses full-file replacement of allowlisted files, not general unified diff. Default Python image uses a mutable development tag. Scorer suppresses untrusted process output to avoid unbounded log buffering; structured per-test output is future work. Cleanup is attempted after timeouts; an unavailable engine can prevent removal. Docker launch races after readiness remain a classification limitation to address with container inspect/structured exit metadata.
+
+Next: run the three real container controls, record image digest and environment, then add structured scorer output, task manifest loading and persisted run/attempt records before scheduling or external agents. Runtime hardening must be validated before hostile workloads are accepted.
