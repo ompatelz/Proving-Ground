@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 import uuid
 from dataclasses import asdict
 from pathlib import Path
@@ -10,13 +11,14 @@ from typing import TextIO
 from proving_ground.contracts import Task, trial_id
 from proving_ground.manifests import dump_task, load_task
 from proving_ground.scorer import RUNNER_HASH, DockerScorer
-from proving_ground.store import RunStore
+from proving_ground.store import RunStore, StoreError
 from proving_ground.synthetic import mock_submission, task
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["controls", "validate-task", "export-task"])
+    parser.add_argument("command", choices=["controls", "validate-task", "export-task", "summary"])
+    parser.add_argument("--run-id", help="Stored run ID to inspect")
     parser.add_argument(
         "--task", type=Path, help="Trusted task manifest; scorer is executable code"
     )
@@ -26,6 +28,27 @@ def main() -> int:
     )
     parser.add_argument("--output", type=Path, default=Path("artifacts/controls.json"))
     args = parser.parse_args()
+    if args.command == "summary":
+        if not args.store or not args.store.is_file() or not args.run_id:
+            parser.error("summary requires an existing --store and --run-id")
+        try:
+            store = RunStore(args.store)
+            try:
+                print(
+                    json.dumps(
+                        {
+                            "run_id": args.run_id,
+                            "summary": store.summary(args.run_id),
+                            "trials": store.trials(args.run_id),
+                        },
+                        indent=2,
+                    )
+                )
+            finally:
+                store.close()
+        except StoreError as exc:
+            parser.error(str(exc))
+        return 0
     try:
         fixture = load_task(args.task) if args.task else task()
     except (OSError, ValueError) as exc:
@@ -60,15 +83,20 @@ def _controls(image: str, fixture: "Task", stream: "TextIO", store_path: Path | 
     scorer = DockerScorer(image)
     store = RunStore(store_path) if store_path else None
     run_id = uuid.uuid4().hex
-    if store:
-        store.create_run(run_id, "synthetic-controls")
     rows = []
     try:
+        if store:
+            store.create_run(run_id, "synthetic-controls")
+            # Persist the entire plan before any external execution. A killed process leaves
+            # visible pending work, including the trial whose scorer never returned.
+            for mode in ("gold", "empty", "bad"):
+                store.add_trial(run_id, fixture, f"mock-{mode}-v1", 0, max_attempts=1)
+            print(f"Stored run: {run_id}", file=sys.stderr, flush=True)
         for mode in ("gold", "empty", "bad"):
             agent = f"mock-{mode}-v1"
             score = scorer.score(fixture, mock_submission(mode))
             if store:
-                identity = store.add_trial(run_id, fixture, agent, 0, max_attempts=1)
+                identity = trial_id(fixture, agent, 0)
                 store.record_attempt(run_id, identity, score, image, RUNNER_HASH)
             rows.append({"mode": mode, "trial_id": trial_id(fixture, agent, 0), **asdict(score)})
     finally:

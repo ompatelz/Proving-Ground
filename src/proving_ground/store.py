@@ -184,6 +184,8 @@ class RunStore:
 
     def summary(self, run_id: str) -> dict[str, Any]:
         """Aggregate recomputable from stored rows; infra failures are never agent failures."""
+        if self._db.execute("SELECT 1 FROM runs WHERE run_id=?", (run_id,)).fetchone() is None:
+            raise StoreError("Unknown run")
         rows = self._db.execute(
             "SELECT status, resolved, COUNT(*) AS n FROM trials WHERE run_id=?"
             " GROUP BY status, resolved",
@@ -202,6 +204,16 @@ class RunStore:
             "SELECT COUNT(*) FROM attempts WHERE run_id=? AND outcome='infra_error'", (run_id,)
         ).fetchone()[0]
         return {**counts, "attempts": attempts, "infra_error_attempts": infra}
+
+    def trials(self, run_id: str) -> list[dict[str, Any]]:
+        """Inspect pending and terminal work without modifying evidence."""
+        self.summary(run_id)  # Reject an unknown run rather than an empty-looking report.
+        rows = self._db.execute(
+            "SELECT trial_id, task_hash, agent_version, seed, status, final_attempt, resolved"
+            " FROM trials WHERE run_id=? ORDER BY trial_id",
+            (run_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def load_task(self, run_id: str, trial: str) -> Task:
         """Reload the stored task and verify it still matches the recorded hash."""
