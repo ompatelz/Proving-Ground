@@ -1,5 +1,21 @@
 # Implementation status — 6 December 2026
 
+## Codex continuation: interrupted run evidence
+
+Ownership returned from Claude to Codex by owner instruction. Claude stopped with no running
+commands; its work was retained on `feat/run-store` at `604fe05`. PRs #2, #3, and #4 remain
+stacked and unmerged; this slice is based on #4 and does not authorize their merges.
+
+The controls CLI now registers the full trial plan before scoring and prints the persisted
+run ID immediately. A scoring interruption leaves all unfinished trials visible as pending.
+Added `summary --store PATH --run-id ID` to inspect stored counts and trial states without
+executing work. Unknown runs and missing database files are rejected.
+
+Validation: 61 local tests passed, 5 opt-in Docker tests excluded in the default run; Ruff and
+strict mypy passed. Regression tests cover interruption after one result, immutable evidence
+during inspection, unknown runs and avoiding accidental creation of a summary database.
+This is inspection support, not automatic execution resume or a leased worker scheduler.
+
 Implementation authorized by the owner's latest request; this supersedes the earlier learning-only next step. Source: supplied portfolio brief, with the Proving Ground section preserved in `resources/SOURCE_BRIEF.md`.
 
 Repository: `https://github.com/ompatelz/Proving-Ground`. PR #1 merged by owner instruction at

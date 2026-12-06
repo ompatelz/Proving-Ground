@@ -1,5 +1,16 @@
 # Proving Ground
 
+Inspect persisted run evidence with:
+
+```powershell
+uv run proving-ground summary --store artifacts/evidence.db --run-id RUN_ID
+```
+
+`controls --store` prints the run ID to stderr before execution and saves all three planned
+trials first. If scoring is interrupted, completed results remain recorded and unfinished
+trials remain visible as pending. This supports inspection; execution resume and worker
+leases are not implemented yet. Summary rejects unknown runs and missing databases.
+
 **A self-hosted evaluation platform that runs coding agents in isolated sandboxes, records their trajectories, and detects quality or cost regressions with paired comparisons.**
 
 **Status:** first local implementation slice: synthetic task contracts, mock submissions, restricted Docker scorer, CLI control report, and quality checks. Docker execution is pending; no real-agent benchmark results exist.
