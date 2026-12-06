@@ -31,6 +31,21 @@ This slice accepts allowlisted full-file replacements rather than general unifie
 
 See [current implementation status](docs/PROJECT_STATUS.md) and [contribution workflow](CONTRIBUTING.md).
 
+### Task manifests
+
+`uv run proving-ground export-task` prints the bundled task as a version-one JSON manifest.
+`uv run proving-ground validate-task --task path/to/task.json` validates a manifest without
+executing its scorer and prints its content hash. UTF-8 files (with or without BOM) are accepted.
+The manifest contains `schema_version: 1` and a `task` object with `task_id`, `suite_version`,
+`files` (relative path to source text), `writable_paths`, and `scorer` (trusted Python source).
+Unknown fields, duplicate JSON keys, unsafe paths, incorrect types, and manifests over 1 MB
+are rejected. File ordering does not change task identity. Manifests are for trusted synthetic
+tasks at this stage; custom task execution and external suite import are future work.
+
+Control reports embed the complete task manifest, so the reported task hash can be recomputed.
+An existing report path is rejected before the scorer starts. An interruption can still leave
+an incomplete report; durable attempt recovery is a later milestone.
+
 Agent evaluation should be as reproducible and reviewable as a code change. Proving Ground runs versioned agents against versioned task suites, captures trial outcomes and traces, compares changes on the same tasks and seeds, and can gate a pull request when the evidence supports a regression.
 
 ## Start here
