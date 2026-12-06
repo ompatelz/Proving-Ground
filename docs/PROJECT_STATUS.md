@@ -10,7 +10,9 @@ The next slice uses review branch `feat/versioned-task-manifests`.
 
 Added strict version-one JSON task import/export/validation, bounded reads, duplicate-key and
 unknown-field rejection, canonical file ordering, and complete task inputs in control reports.
-Output collision is checked before any scorer launches. Local validation: **27 passed, 3 skipped**;
+Output collision is checked before any scorer launches. Review hardening: pathologically nested JSON, lone surrogates and whitespace-padded IDs are now
+validation errors, and an aborted `controls` run releases its empty output reservation.
+Local validation: **32 passed, 3 skipped**;
 Ruff lint/format and strict mypy passed. Docker integration remains unavailable locally, but
 the previous slice's real controls passed in GitHub CI. No task scheduler or API is implemented.
 

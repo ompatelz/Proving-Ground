@@ -28,7 +28,18 @@ def test_unknown_schema(tmp_path: Path, value: object) -> None:
         load_task(path)
 
 
-@pytest.mark.parametrize("change", ["unknown", "traversal", "content_type", "duplicate_writable"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "unknown",
+        "traversal",
+        "content_type",
+        "duplicate_writable",
+        "surrogate",
+        "surrogate_scorer",
+        "padded_id",
+    ],
+)
 def test_invalid_task(tmp_path: Path, change: str) -> None:
     data = json.loads(dump_task(task()))
     spec = data["task"]
@@ -38,6 +49,12 @@ def test_invalid_task(tmp_path: Path, change: str) -> None:
         spec["files"] = {"../escape.py": "pass"}
     elif change == "content_type":
         spec["files"]["solution.py"] = 42
+    elif change == "surrogate":
+        spec["files"]["solution.py"] = "\ud800"
+    elif change == "surrogate_scorer":
+        spec["scorer"] = "\udfff"
+    elif change == "padded_id":
+        spec["task_id"] = " padded "
     else:
         spec["writable_paths"] *= 2
     path = tmp_path / "task.json"
@@ -53,6 +70,13 @@ def test_duplicate_keys_and_oversize_rejected(tmp_path: Path) -> None:
         load_task(path)
     path.write_bytes(b" " * (MAX_MANIFEST_BYTES + 1))
     with pytest.raises(ValueError, match="1 MB"):
+        load_task(path)
+
+
+def test_deeply_nested_json_is_a_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "task.json"
+    path.write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
+    with pytest.raises(ValueError, match="nesting"):
         load_task(path)
 
 
@@ -84,3 +108,13 @@ def test_report_contains_reconstructable_input(tmp_path: Path) -> None:
     manifest = tmp_path / "recovered.json"
     manifest.write_text(json.dumps(report["task_manifest"]), encoding="utf-8")
     assert load_task(manifest).digest == report["task_hash"]
+
+
+def test_aborted_run_releases_empty_output_reservation(tmp_path: Path) -> None:
+    output = tmp_path / "report.json"
+    with patch("sys.argv", ["pg", "controls", "--output", str(output)]):
+        with patch("proving_ground.cli.DockerScorer") as scorer:
+            scorer.return_value.score.side_effect = RuntimeError("boom")
+            with pytest.raises(RuntimeError):
+                main()
+    assert not output.exists()

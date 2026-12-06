@@ -40,8 +40,15 @@ def main() -> int:
         stream = args.output.open("x", encoding="utf-8")
     except OSError as exc:
         parser.error(str(exc))
-    with stream:
-        return _controls(args.image, fixture, stream)
+    try:
+        with stream:
+            return _controls(args.image, fixture, stream)
+    except BaseException:
+        # Reserve-then-score avoids overwriting evidence, but an aborted run must not leave an
+        # empty reservation that blocks the rerun.
+        if args.output.exists() and args.output.stat().st_size == 0:
+            args.output.unlink()
+        raise
 
 
 def _controls(image: str, fixture: "Task", stream: "TextIO") -> int:
