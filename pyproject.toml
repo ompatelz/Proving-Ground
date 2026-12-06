@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "proving-ground-evals"
+version = "0.1.0"
+description = "Auditable coding-agent evaluation contracts and synthetic scorer controls"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+proving-ground = "proving_ground.cli:main"
+
+[dependency-groups]
+dev = ["pytest==8.4.2", "ruff==0.16.2", "mypy==1.20.2"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/proving_ground"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["docker: requires a running Linux Docker engine and a pre-pulled Python image"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true

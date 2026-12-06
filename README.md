@@ -1,1 +1,64 @@
-# Proving-Ground
+# Proving Ground
+
+**A self-hosted evaluation platform that runs coding agents in isolated sandboxes, records their trajectories, and detects quality or cost regressions with paired comparisons.**
+
+**Status:** first local implementation slice: synthetic task contracts, mock submissions, restricted Docker scorer, CLI control report, and quality checks. Docker execution is pending; no real-agent benchmark results exist.
+
+## Run the first slice
+
+Install [uv](https://docs.astral.sh/uv/), then run from this folder:
+
+```powershell
+uv sync --locked --python 3.12
+uv run pytest -q
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src
+```
+
+For actual scorer controls, start a Linux Docker engine and pre-pull the image:
+
+```powershell
+docker pull python:3.12-slim
+uv run proving-ground controls --output artifacts/controls.json
+$env:PG_DOCKER_TESTS = '1'
+uv run pytest -q -m docker
+```
+
+The CLI returns nonzero when controls fail or infrastructure is unavailable. Reports are created exclusively: choose a new output filename for another run. Gold must pass; empty and bad submissions must fail. These are synthetic controls, not benchmark scores. The default image tag is mutable; use `--image python@sha256:...` to pin an image for recorded experiments.
+
+This slice accepts allowlisted full-file replacements rather than general unified diffs. It executes submitted Python only inside Docker. The containers use resource limits, read-only mounts/root filesystem, a non-root UID, no network, and dropped capabilities, following the [Docker run reference](https://docs.docker.com/reference/cli/docker/container/run/). Docker is a development boundary, not a validated hostile-code isolation guarantee. Public/untrusted workloads remain gated on runtime validation and hardening.
+
+See [current implementation status](docs/PROJECT_STATUS.md) and [contribution workflow](CONTRIBUTING.md).
+
+Agent evaluation should be as reproducible and reviewable as a code change. Proving Ground runs versioned agents against versioned task suites, captures trial outcomes and traces, compares changes on the same tasks and seeds, and can gate a pull request when the evidence supports a regression.
+
+## Start here
+
+1. [Project context](docs/PROJECT_CONTEXT.md) — purpose, thesis, system shape, and scope.
+2. [Requirements](docs/REQUIREMENTS.md) — contracts, safety boundaries, and acceptance criteria.
+3. [Agent context](AGENTS.md) — instructions and current handoff for future work.
+4. [Prerequisites](docs/PREREQUISITES.md) — learning sequence with small understanding checks.
+5. [Roadmap](docs/ROADMAP.md) — gated plan from foundations to a credible release.
+6. [Portfolio and evidence](docs/PORTFOLIO.md) — demo, proof artifacts, interview framing, and honest resume templates.
+
+## The question
+
+When an agent changes, did it actually improve at solving coding tasks, at what cost, and how certain is that conclusion?
+
+The project compares agent versions on the same tasks and seeds, reports paired outcomes and uncertainty, captures why trials failed, and makes regression gates depend on declared evidence. A small or noisy benchmark must say when it cannot detect a modest change.
+
+## The portfolio angle
+
+Proving Ground combines agent evaluation with practical platform engineering: sandboxed execution, durable worker leases, budget enforcement, trace capture, paired statistics, task-flakiness analysis, and CI integration. The compelling result is a reproducible agent change review that shows which tasks changed, how much it cost, and whether the signal is strong enough to act on.
+
+It is the measurement layer in the proposed portfolio story: **Anvil builds/runs the coding agent, Proving Ground measures agent changes, and Loom may later orchestrate long-running evaluation workflows.** These integrations are future plans until the other projects expose stable contracts and are actually connected.
+
+## Scope at a glance
+
+- **First prove the harness:** synthetic suite, mock agent, known-good patches, empty-patch negative control, isolated scoring, and replayable result artifacts.
+- **Then evaluate real coding agents:** a small pinned benchmark subset and pluggable adapters, including Anvil when available.
+- **Make comparisons useful:** paired task/seed outcomes, intervals, minimum detectable effect, cost, flakiness, and per-task trajectory links.
+- **Add pull-request gating last:** only after the suite, scorer, statistics, budget accounting, and failure modes are validated.
+
+Read [the roadmap](docs/ROADMAP.md) for later milestones and [the status](docs/PROJECT_STATUS.md) for verified work.
