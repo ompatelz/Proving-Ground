@@ -39,6 +39,25 @@ Validation (local Windows, Docker Desktop, `python:3.12-slim`
 (gold/empty/bad, per-test outcomes, import-error submission, 5 MB noisy scorer output);
 Ruff and strict mypy pass. The CLI controls run succeeded end to end.
 
+## Run/attempt evidence store (branch `feat/run-store`, stacked on structured scoring)
+
+`store.py` adds a stdlib SQLite store: runs, trials (immutable task manifest + hash, agent version,
+seed, `max_attempts`) and append-only attempts (outcome, per-test cases, image, runner hash,
+timestamp). Rules are enforced both in code and by database triggers/constraints: attempts cannot
+be updated or deleted, trial definitions are immutable, trials are never deleted, and a trial
+becomes terminal exactly once. Agent-side outcomes (completed, scorer_timeout,
+invalid_submission) are final on the first attempt; `infra_error` attempts are retried up to
+`max_attempts` and then mark the trial `infra_failed`, which is reported separately and never
+counted as unresolved. `summary()` is recomputable from stored rows. `controls --store PATH`
+persists a run. Stored tasks are re-verified against their hash on load.
+
+Validation: 57 passed, 5 skipped without Docker; 5 real container tests passed locally; a real
+`controls --store` run stored 3 scored trials (1 resolved, 2 unresolved).
+
+Limitations: single-process SQLite only; no leases, heartbeats, reaper or concurrent workers yet
+(the transaction is `BEGIN IMMEDIATE`, but multi-worker behavior is untested). Attempt timestamps
+are caller-clock evidence, not tamper-proof; the database file itself is not signed.
+
 ## Implemented
 
 - Installable Python package and CLI, locked development dependencies, Ruff, strict mypy and pytest configuration.
@@ -60,4 +79,4 @@ No real container success, public benchmark, paid provider, Anvil adapter, datab
 
 Current adapter uses full-file replacement of allowlisted files, not general unified diff. Default Python image uses a mutable development tag. Untrusted process output is discarded except bounded marker lines. Cleanup is attempted after timeouts; an unavailable engine can prevent removal. Docker launch races after readiness remain a classification limitation to address with container inspect/structured exit metadata.
 
-Next: persisted run/attempt records (SQLite first), then API and leased worker queue; pin CI actions and the default image by digest. Runtime hardening must be validated before hostile workloads are accepted.
+Next: leased work queue (claim, heartbeat, reaper; kill-worker-mid-trial gate), then API; pin CI actions and the default image by digest. Runtime hardening must be validated before hostile workloads are accepted.

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import uuid
 from dataclasses import asdict
 from pathlib import Path
 from typing import TextIO
@@ -9,6 +10,7 @@ from typing import TextIO
 from proving_ground.contracts import Task, trial_id
 from proving_ground.manifests import dump_task, load_task
 from proving_ground.scorer import RUNNER_HASH, DockerScorer
+from proving_ground.store import RunStore
 from proving_ground.synthetic import mock_submission, task
 
 
@@ -19,6 +21,9 @@ def main() -> int:
         "--task", type=Path, help="Trusted task manifest; scorer is executable code"
     )
     parser.add_argument("--image", default="python:3.12-slim")
+    parser.add_argument(
+        "--store", type=Path, help="SQLite evidence store; appends a run (created if missing)"
+    )
     parser.add_argument("--output", type=Path, default=Path("artifacts/controls.json"))
     args = parser.parse_args()
     try:
@@ -42,7 +47,7 @@ def main() -> int:
         parser.error(str(exc))
     try:
         with stream:
-            return _controls(args.image, fixture, stream)
+            return _controls(args.image, fixture, stream, args.store)
     except BaseException:
         # Reserve-then-score avoids overwriting evidence, but an aborted run must not leave an
         # empty reservation that blocks the rerun.
@@ -51,17 +56,24 @@ def main() -> int:
         raise
 
 
-def _controls(image: str, fixture: "Task", stream: "TextIO") -> int:
+def _controls(image: str, fixture: "Task", stream: "TextIO", store_path: Path | None) -> int:
     scorer = DockerScorer(image)
+    store = RunStore(store_path) if store_path else None
+    run_id = uuid.uuid4().hex
+    if store:
+        store.create_run(run_id, "synthetic-controls")
     rows = []
-    for mode in ("gold", "empty", "bad"):
-        rows.append(
-            {
-                "mode": mode,
-                "trial_id": trial_id(fixture, f"mock-{mode}-v1", 0),
-                **asdict(scorer.score(fixture, mock_submission(mode))),
-            }
-        )
+    try:
+        for mode in ("gold", "empty", "bad"):
+            agent = f"mock-{mode}-v1"
+            score = scorer.score(fixture, mock_submission(mode))
+            if store:
+                identity = store.add_trial(run_id, fixture, agent, 0, max_attempts=1)
+                store.record_attempt(run_id, identity, score, image, RUNNER_HASH)
+            rows.append({"mode": mode, "trial_id": trial_id(fixture, agent, 0), **asdict(score)})
+    finally:
+        if store:
+            store.close()
     passed = all(
         row["outcome"] == "completed" and row["resolved"] == (row["mode"] == "gold") for row in rows
     )
@@ -69,6 +81,7 @@ def _controls(image: str, fixture: "Task", stream: "TextIO") -> int:
         "schema_version": 2,
         "synthetic": True,
         "scorer_runner_hash": RUNNER_HASH,
+        "run_id": run_id if store else None,
         "task_hash": fixture.digest,
         "image": image,
         "task_manifest": json.loads(dump_task(fixture)),
