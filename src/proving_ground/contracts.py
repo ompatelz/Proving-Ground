@@ -45,7 +45,10 @@ class Task:
 
     @property
     def digest(self) -> str:
-        return fingerprint(asdict(self))
+        spec = asdict(self)
+        spec["files"] = sorted(self.files)
+        spec["writable_paths"] = sorted(self.writable_paths)
+        return fingerprint(spec)
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,20 @@
 
 Implementation authorized by the owner's latest request; this supersedes the earlier learning-only next step. Source: supplied portfolio brief, with the Proving Ground section preserved in `resources/SOURCE_BRIEF.md`.
 
-Repository: `https://github.com/ompatelz/Proving-Ground`. The local folder has its own Git boundary and uses review branch `feat/synthetic-evaluation-harness` based on the existing README-only `main` commit. Merge requires passing CI and review.
+Repository: `https://github.com/ompatelz/Proving-Ground`. PR #1 merged by owner instruction at
+`bfcdbc4` after all Windows/Linux quality and real Linux Docker controls passed.
+The next slice uses review branch `feat/versioned-task-manifests`.
+
+## Manifest slice
+
+Added strict version-one JSON task import/export/validation, bounded reads, duplicate-key and
+unknown-field rejection, canonical file ordering, and complete task inputs in control reports.
+Output collision is checked before any scorer launches. Local validation: **27 passed, 3 skipped**;
+Ruff lint/format and strict mypy passed. Docker integration remains unavailable locally, but
+the previous slice's real controls passed in GitHub CI. No task scheduler or API is implemented.
+
+The task identity format is otherwise unchanged; sorting paths makes reordered multi-file
+manifests equivalent. Custom manifests can be validated but cannot yet be executed by the CLI.
 
 ## Implemented
 
