@@ -19,6 +19,26 @@ the previous slice's real controls passed in GitHub CI. No task scheduler or API
 The task identity format is otherwise unchanged; sorting paths makes reordered multi-file
 manifests equivalent. Custom manifests can be validated but cannot yet be executed by the CLI.
 
+## Structured scoring slice (branch `feat/structured-scoring`, stacked on PR 2)
+
+The scorer now runs a harness-owned `_runner.py` (hash recorded in reports as
+`scorer_runner_hash`, report `schema_version` 2) that loads the task's unittest scorer and emits
+per-test outcomes (`passed`/`failed`/`error`/`skipped`) as one marker line. The host retains only
+bounded marker lines and discards other output. A task is resolved only if the container exit code
+is 0 and every case passed; skips, missing/duplicate/malformed results and oversize lines are
+unresolved agent-side outcomes, never infrastructure errors. Launch failures (125-127) and engine
+outages remain `infra_error`.
+
+Limitation: submitted code runs in the same process as the runner and can read the per-run marker
+nonce, so it can forge results. Per-test output is diagnostic evidence for cooperative or buggy
+submissions, not a hostile-code guarantee. Fail-to-pass / pass-to-pass task metadata is not modeled.
+
+Validation (local Windows, Docker Desktop, `python:3.12-slim`
+`sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`):
+46 passed, 5 skipped without Docker; 5 real container tests passed with `PG_DOCKER_TESTS=1`
+(gold/empty/bad, per-test outcomes, import-error submission, 5 MB noisy scorer output);
+Ruff and strict mypy pass. The CLI controls run succeeded end to end.
+
 ## Implemented
 
 - Installable Python package and CLI, locked development dependencies, Ruff, strict mypy and pytest configuration.
@@ -38,6 +58,6 @@ The first CLI attempt exposed Docker connection failure misclassification (exit 
 
 No real container success, public benchmark, paid provider, Anvil adapter, database, worker lease/recovery, API, statistics, dashboard or CI execution is claimed. The initial slice is partial Phase 1; Gate A is not passed until real gold/negative container controls succeed.
 
-Current adapter uses full-file replacement of allowlisted files, not general unified diff. Default Python image uses a mutable development tag. Scorer suppresses untrusted process output to avoid unbounded log buffering; structured per-test output is future work. Cleanup is attempted after timeouts; an unavailable engine can prevent removal. Docker launch races after readiness remain a classification limitation to address with container inspect/structured exit metadata.
+Current adapter uses full-file replacement of allowlisted files, not general unified diff. Default Python image uses a mutable development tag. Untrusted process output is discarded except bounded marker lines. Cleanup is attempted after timeouts; an unavailable engine can prevent removal. Docker launch races after readiness remain a classification limitation to address with container inspect/structured exit metadata.
 
-Next: run the three real container controls, record image digest and environment, then add structured scorer output, task manifest loading and persisted run/attempt records before scheduling or external agents. Runtime hardening must be validated before hostile workloads are accepted.
+Next: persisted run/attempt records (SQLite first), then API and leased worker queue; pin CI actions and the default image by digest. Runtime hardening must be validated before hostile workloads are accepted.

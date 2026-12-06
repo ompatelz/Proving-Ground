@@ -8,7 +8,7 @@ from typing import TextIO
 
 from proving_ground.contracts import Task, trial_id
 from proving_ground.manifests import dump_task, load_task
-from proving_ground.scorer import DockerScorer
+from proving_ground.scorer import RUNNER_HASH, DockerScorer
 from proving_ground.synthetic import mock_submission, task
 
 
@@ -66,8 +66,9 @@ def _controls(image: str, fixture: "Task", stream: "TextIO") -> int:
         row["outcome"] == "completed" and row["resolved"] == (row["mode"] == "gold") for row in rows
     )
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "synthetic": True,
+        "scorer_runner_hash": RUNNER_HASH,
         "task_hash": fixture.digest,
         "image": image,
         "task_manifest": json.loads(dump_task(fixture)),
