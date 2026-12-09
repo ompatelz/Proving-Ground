@@ -7,8 +7,8 @@ from typing import Any
 
 VALIDATION_VERSION = "design-validity/1"
 MIN_TASKS_SINGLE_SEED = 10  # continuity-corrected Newcombe interval validated from this many
-MIN_TASKS_REPEATED_SEED = 20  # task-cluster t interval validated from this many tasks
-MIN_RESOLVED_PER_ARM_COST = 10  # cost-per-resolved ratio bootstrap validated from this many
+MIN_TASKS_REPEATED_SEED = 40  # task-cluster t interval: all tested scenarios >= 0.889 from here
+MIN_RESOLVED_PER_ARM_COST = 20  # cost-per-resolved bootstrap: tested coverage >= 0.883 from here
 
 
 def design_support(design: Mapping[str, Any], estimate: Mapping[str, Any]) -> dict[str, Any]:

@@ -94,7 +94,7 @@ def _seeds(n_tasks: int, flips: int = 2) -> tuple[list[dict[str, object]], list[
 
 
 def test_repeated_seed_gate_pass_only_inside_validated_domain() -> None:
-    b, c = _seeds(30)
+    b, c = _seeds(40)
     out = check_gate(b, c, policy(), bootstrap_resamples=200)
     assert out["comparison"]["estimate"]["method"] == "task_cluster_t_interval"
     assert out["gate"]["verdict"] == "pass"
@@ -104,7 +104,7 @@ def test_repeated_seed_gate_pass_only_inside_validated_domain() -> None:
 
 
 def test_degenerate_repeated_seed_gate_is_inconclusive() -> None:
-    b, c = _seeds(30, flips=0)  # every task difference is exactly 0
+    b, c = _seeds(40, flips=0)  # every task difference is exactly 0
     g = check_gate(b, c, policy(), bootstrap_resamples=200)["gate"]
     assert g["verdict"] == "inconclusive"
     assert "degenerate_zero_variance" in " ".join(g["reasons"])

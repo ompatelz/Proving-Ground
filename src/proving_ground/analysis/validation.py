@@ -192,12 +192,12 @@ def main() -> None:
          "exact_power": exact_power(50, 0.5, e, 0.3)}
         for e in (0.1, 0.2, 0.3)
     ]  # fmt: skip
-    grid = [(n, pb, d, e) for n in (10, 20, 50) for pb in (0.1, 0.5, 0.9)
+    grid = [(n, pb, e, d) for n in (10, 20, 50) for pb in (0.1, 0.5, 0.9)
             for d in (0.05, 0.2, 0.4) for e in (0.0, 0.1)]  # fmt: skip
     rows = (newcombe_coverage(*g, n_sims=5000) for g in grid)
     out["newcombe_cc_coverage"] = [r for r in rows if r]
     out["newcombe_plain_coverage_boundary_reference"] = [
-        r for g in [(20, 0.1, 0.2, 0.0), (20, 0.9, 0.2, 0.0), (50, 0.1, 0.2, 0.0)]
+        r for g in [(20, 0.1, 0.0, 0.2), (20, 0.9, 0.0, 0.2), (50, 0.1, 0.0, 0.2)]
         if (r := newcombe_coverage(*g, n_sims=5000, continuity=False))
     ]  # fmt: skip
     out["cluster_t_coverage"] = [
