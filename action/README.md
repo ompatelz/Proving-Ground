@@ -8,6 +8,7 @@ the job on a regression. Contract and cache rules: [CONTRACT.md](CONTRACT.md).
   budget-limited credential; the action sends identifiers and reads JSON.
 - Evaluation is refused on `pull_request_target`, `workflow_run` and similar privileged events. Fork pull requests are
   skipped because GitHub withholds secrets from them.
+- `api-url` and `dashboard-url` must be plain https URLs (no credentials, query or fragment); plain http is accepted only in tests. HTTP redirects are never followed, so the service token cannot be forwarded to another host.
 - Inputs reach the script as environment variables, never spliced into shell text. Tokens are masked.
 - Posting a comment is off by default. It needs `post-comment: true`, an explicit `github-token` and a same-repo
   `pull_request`, or a separate `workflow_run` workflow (below). Comment text from data is stripped of HTML, links and mentions.
@@ -29,7 +30,7 @@ jobs:
           api-token: ${{ secrets.PG_API_TOKEN }}
           policy-id: default-v1
 ```
-Pin to a full commit hash. For fork PRs, upload `verdict-file` as an artifact and post from a `workflow_run`
+Pin to a full commit hash. The `pr-number` for a `workflow_run` poster must come from the trusted event payload, not from the downloaded artifact. For fork PRs, upload `verdict-file` as an artifact and post from a `workflow_run`
 workflow that calls `python action/pg_action.py post --verdict <file>` with `PG_POST_COMMENT=true`.
 
 ## Offline checks (no service, no secrets)

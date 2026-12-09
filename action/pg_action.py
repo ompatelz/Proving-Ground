@@ -138,15 +138,39 @@ def check_event(mode: str, event_name: str, event: dict[str, Any], token: str, p
 
 
 # ---------- service client ----------
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would forward the Authorization header to wherever it points."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def check_url(url: str, what: str, allow_local: bool = False) -> str:
+    """https only, no credentials, query or fragment in the URL; http only for explicit localhost."""
+    try:
+        u = urllib.parse.urlparse(url)
+        host, _ = u.hostname, u.port
+    except ValueError:
+        raise ActionError(f"{what} is not a valid URL") from None
+    local = allow_local and host in {"localhost", "127.0.0.1"}
+    _need(u.scheme == "https" or (u.scheme == "http" and local), f"{what} must use https")
+    _need(bool(host) and "@" not in u.netloc, f"{what} must not contain credentials")
+    _need(
+        not (u.query or u.fragment or u.params or re.search(r"[\s\\]", url)),
+        f"{what} must be a plain URL",
+    )
+    return url.rstrip("/")
+
+
 class Client:
-    def __init__(self, base_url: str, token: str, timeout: float = 30) -> None:
-        parsed = urllib.parse.urlparse(base_url)
-        local = parsed.hostname in {"localhost", "127.0.0.1"}
-        _need(
-            parsed.scheme == "https" or (parsed.scheme == "http" and local),
-            "api-url must use https",
-        )
-        self.base, self.token, self.timeout = base_url.rstrip("/"), token, timeout
+    def __init__(
+        self, base_url: str, token: str, timeout: float = 30, allow_local: bool = False
+    ) -> None:
+        self.base = check_url(base_url, "api-url", allow_local)
+        self.token, self.timeout = token, timeout
 
     def call(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         req = urllib.request.Request(
@@ -160,7 +184,7 @@ class Client:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as res:  # noqa: S310 (scheme checked)
+            with _OPENER.open(req, timeout=self.timeout) as res:
                 data = json.loads(res.read(5_000_000))
         except urllib.error.HTTPError as exc:
             raise ActionError(f"{method} {path} failed with HTTP {exc.code}") from None
@@ -307,9 +331,9 @@ def render(v: dict[str, Any], dashboard_url: str = "", synthetic_ok: bool = Fals
         f"thresholds {_txt(json.dumps(v['policy'].get('thresholds', {}), sort_keys=True))}.",
     ]
     if dashboard_url:
-        _need(urllib.parse.urlparse(dashboard_url).scheme == "https", "dashboard-url must be https")
+        base = check_url(dashboard_url, "dashboard-url")
         lines.append(
-            f"Full evidence: {dashboard_url.rstrip('/')}/#/compare/{urllib.parse.quote(str(v.get('comparison_id', '')))}"
+            f"Full evidence: {base}/#/compare/{urllib.parse.quote(str(v.get('comparison_id', '')))}"
         )
     return "\n".join(lines) + "\n"
 
@@ -334,7 +358,7 @@ def post_comment(
             headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as res:  # noqa: S310
+            with _OPENER.open(req, timeout=30) as res:
                 return json.loads(res.read() or b"null")
         except urllib.error.HTTPError as exc:
             raise ActionError(f"GitHub API {method} failed with HTTP {exc.code}") from None

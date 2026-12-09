@@ -141,6 +141,8 @@ def test_unknown_verdict_is_invalid():
 def test_api_url_must_be_https():
     with pytest.raises(pg.ActionError):
         pg.Client("http://example.com", "t")
+    with pytest.raises(pg.ActionError):  # localhost over http is test-only
+        pg.Client("http://127.0.0.1:1", "t")
     pg.Client("https://example.com", "t")
 
 
@@ -177,7 +179,9 @@ def test_evaluate_flow_against_test_double():
     server = HTTPServer(("127.0.0.1", 0), _Fake)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        client = pg.Client(f"http://127.0.0.1:{server.server_port}", "secret-token")
+        client = pg.Client(
+            f"http://127.0.0.1:{server.server_port}", "secret-token", allow_local=True
+        )
         out = pg.evaluate(
             client, load("spec.json"), "fixture-policy", poll_s=0, sleep=lambda s: None
         )
@@ -188,3 +192,58 @@ def test_evaluate_flow_against_test_double():
     assert runs[0]["reuse_completed"] is True and runs[1]["reuse_completed"] is False
     assert runs[0]["client_request_id"] != runs[1]["client_request_id"]
     assert all(auth == "Bearer secret-token" for _, auth, _ in _Fake.seen)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user:pw@example.com",
+        "https://example.com/?next=x",
+        "https://example.com/#f",
+        "http://localhost:1",
+        "ftp://example.com",
+        "https://exa mple.com",
+        "https://example.com\evil",
+        "https://",
+        "https://example.com:notaport",
+    ],
+)
+def test_unsafe_urls_are_rejected(url):
+    with pytest.raises(pg.ActionError):
+        pg.check_url(url, "u")
+    with pytest.raises(pg.ActionError):
+        pg.render(load("verdict-pass.json"), url, synthetic_ok=True)
+
+
+def test_redirect_never_forwards_credentials():
+    got: list = []
+
+    class Target(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            got.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+
+    class Redirect(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/steal")
+            self.end_headers()
+
+    target, hop = HTTPServer(("127.0.0.1", 0), Target), HTTPServer(("127.0.0.1", 0), Redirect)
+    for srv in (target, hop):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        client = pg.Client(f"http://127.0.0.1:{hop.server_port}", "secret-token", allow_local=True)
+        with pytest.raises(pg.ActionError):
+            client.call("GET", "/v1/runs/x")
+    finally:
+        target.shutdown()
+        hop.shutdown()
+    assert got == []
