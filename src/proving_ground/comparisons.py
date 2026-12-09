@@ -1,0 +1,397 @@
+"""Persist paired comparisons and gate checks; statistics come from ``proving_ground.analysis``.
+
+The platform only (1) maps stored task-level results to ``pg-result-row/1`` rows, (2) calls the
+analysis package, (3) stores its output verbatim and immutably, and (4) renders the dashboard/action
+contract shape. No statistic is computed here. Runs must be terminal (no queued/running trials)."""
+
+import hashlib
+import importlib
+from typing import Any
+
+from psycopg.types.json import Jsonb
+
+from proving_ground.contracts import fingerprint
+from proving_ground.db import Conn
+from proving_ground.registry import Conflict, RegistryError, run_view
+
+
+def _analysis() -> Any:
+    try:
+        return importlib.import_module("proving_ground.analysis")
+    except ImportError as exc:  # the analysis package ships separately (PR 8)
+        raise NotImplementedError(
+            "proving_ground.analysis is not installed in this deployment"
+        ) from exc
+
+
+def result_rows(conn: Conn, run_id: str) -> list[dict[str, Any]]:
+    run = run_view(conn, run_id)
+    trials = conn.execute(
+        "SELECT t.trial_id, t.task_hash, t.seed, t.status, r.resolved, r.cost_micro, r.provenance FROM trials t"
+        " LEFT JOIN results r USING (trial_id) WHERE t.run_id=%s ORDER BY t.task_id, t.seed",
+        (run_id,),
+    ).fetchall()
+    envs = [
+        f"{p['scorer_image']}|{p['scorer_runner_hash']}"
+        for p in (t["provenance"] for t in trials)
+        if p and p.get("scorer_image")
+    ]
+    environment = (
+        envs[0] if envs else "unscored"
+    )  # one scorer identity per run; infra rows have none of their own
+    budgets = run["spec"]["budgets"]
+    return [
+        {
+            "task_hash": t["task_hash"],
+            "seed": t["seed"],
+            "trial_id": t["trial_id"],
+            "status": "pending" if t["status"] in ("queued", "running") else t["status"],
+            "resolved": t["resolved"]
+            if t["status"] == "completed"
+            else (False if t["resolved"] is False else None),
+            "cost_usd": (t["cost_micro"] or 0) / 1e6 if t["cost_micro"] is not None else None,
+            "environment": environment,
+            "budgets": budgets,
+        }
+        for t in trials
+    ]
+
+
+def _tasks_by_hash(conn: Conn, *run_ids: str) -> dict[str, str]:
+    rows = conn.execute(
+        "SELECT DISTINCT task_hash, task_id FROM trials WHERE run_id = ANY(%s)", (list(run_ids),)
+    )
+    return {r["task_hash"]: r["task_id"] for r in rows.fetchall()}
+
+
+def create_comparison(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
+    allowed = {
+        "client_request_id",
+        "base_run_id",
+        "candidate_run_id",
+        "confidence",
+        "bootstrap_seed",
+        "bootstrap_resamples",
+        "mde_assumptions",
+        "schema_version",
+    }
+    if set(body) - allowed or not {"client_request_id", "base_run_id", "candidate_run_id"} <= set(
+        body
+    ):
+        raise RegistryError(f"comparison fields must be within {sorted(allowed)}")
+    request_id, request_hash = body["client_request_id"], fingerprint(body)
+    if not isinstance(request_id, str) or not 0 < len(request_id) <= 128:
+        raise RegistryError("client_request_id must be a string of 1..128 characters")
+    existing = conn.execute(
+        "SELECT comparison_id, request_hash FROM comparisons WHERE request_id=%s", (request_id,)
+    ).fetchone()
+    if existing:
+        if existing["request_hash"] != request_hash:
+            raise Conflict("client_request_id was already used for a different comparison")
+        return comparison_view(conn, existing["comparison_id"]) | {"created": False}
+    confidence = body.get("confidence", 0.9)
+    resamples = body.get("bootstrap_resamples", 2000)
+    seed = body.get("bootstrap_seed", 0)
+    if (
+        not isinstance(confidence, float | int)
+        or not 0 < confidence < 1
+        or type(resamples) is not int
+        or not 100 <= resamples <= 10_000
+        or type(seed) is not int
+    ):
+        raise RegistryError(
+            "confidence in (0,1), bootstrap_resamples in [100,10000], integer bootstrap_seed"
+        )
+    mde_assumptions = body.get("mde_assumptions", {})
+    if not isinstance(mde_assumptions, dict) or set(mde_assumptions) - {
+        "discordance",
+        "task_concentration",
+        "effect_sd",
+    }:
+        raise RegistryError("mde_assumptions accepts discordance, task_concentration, effect_sd")
+    views = []
+    for key in ("base_run_id", "candidate_run_id"):
+        view = run_view(conn, body[key])  # KeyError -> 404
+        if view["progress"]["queued"] or view["progress"]["running"]:
+            raise Conflict(f"{key} has unfinished trials; compare only terminal runs")
+        views.append(view)
+    base, cand = views
+    if base["suite"]["hash"] != cand["suite"]["hash"]:
+        raise RegistryError(
+            "runs were made on different suite versions; the primary comparison needs identical tasks"
+        )
+    analysis = _analysis()
+    try:
+        comparison = analysis.compare(
+            result_rows(conn, base["run_id"]),
+            result_rows(conn, cand["run_id"]),
+            confidence=float(confidence),
+            bootstrap_resamples=resamples,
+            bootstrap_seed=seed,
+        )
+    except analysis.AnalysisInputError as exc:
+        raise RegistryError(f"runs are not comparable: {'; '.join(map(str, exc.issues))}") from exc
+    mde = importlib.import_module("proving_ground.analysis.power").mde_for_comparison(
+        comparison, **mde_assumptions
+    )
+    comparison_id = hashlib.sha256((request_id + request_hash).encode()).hexdigest()[:32]
+    conn.execute(
+        "INSERT INTO comparisons (comparison_id, request_id, request_hash, base_run_id, candidate_run_id,"
+        " matched_set_hash, confidence, params, analysis, mde) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+        (
+            comparison_id,
+            request_id,
+            request_hash,
+            base["run_id"],
+            cand["run_id"],
+            comparison["matched_set_hash"],
+            float(confidence),
+            Jsonb({"bootstrap_resamples": resamples, "bootstrap_seed": seed}),
+            Jsonb(comparison),
+            Jsonb(mde),
+        ),
+    )
+    return comparison_view(conn, comparison_id) | {"created": True}
+
+
+def _shape(conn: Conn, row: dict[str, Any], gate: dict[str, Any] | None = None) -> dict[str, Any]:
+    a, names = row["analysis"], _tasks_by_hash(conn, row["base_run_id"], row["candidate_run_id"])
+    est, table, mde = a["estimate"], a["paired_table"], row["mde"]
+    lo, hi = est["ci"] if est["ci"] else (None, None)
+    cost = a["cost"]["metrics"]
+    cb, cc = (
+        cost["cost_per_resolved_base"]["estimate"],
+        cost["cost_per_resolved_candidate"]["estimate"],
+    )
+    flips = [
+        {
+            "task_id": names.get(t["task_hash"], t["task_hash"]),
+            "direction": "fixed" if t["change"] == "improved" else "broken",
+            "base_solved": t["base_resolved"],
+            "candidate_solved": t["candidate_resolved"],
+            "seeds": t["n_pairs"],
+            "base_trial_id": (t["base_trial_ids"] or [None])[0],
+            "candidate_trial_id": (t["candidate_trial_ids"] or [None])[0],
+        }
+        for t in a["tasks"]
+        if t["change"] != "unchanged"
+    ]
+    excluded = [
+        {
+            "task_id": names.get(str(i.get("task_hash")), i.get("task_hash"))
+            if isinstance(i, dict)
+            else str(i),
+            "reason": i.get("reason", "excluded") if isinstance(i, dict) else "excluded",
+        }
+        for i in a["exclusions"]["items"]
+    ]
+    result = mde.get("result") or {}
+    out = {
+        "schema_version": 1,
+        "comparison_id": row["comparison_id"],
+        "created_at": row["created_at"].isoformat(),
+        "base_run_id": row["base_run_id"],
+        "candidate_run_id": row["candidate_run_id"],
+        "base": run_view(conn, row["base_run_id"]),
+        "candidate": run_view(conn, row["candidate_run_id"]),
+        "matched_set_hash": row["matched_set_hash"],
+        "n_pairs": a["design"]["n_pairs"],
+        "table": {
+            "both": table["both"],
+            "only_base": table["base_only"],
+            "only_candidate": table["candidate_only"],
+            "neither": table["neither"],
+        },
+        "method": {"name": est["method"], "version": a["analysis_version"]},
+        "p_value": est.get("p_value_two_sided"),
+        "estimate": {"diff": est["difference"], "low": lo, "high": hi, "level": est["confidence"]},
+        "design_support": a["design_support"],
+        "mde": {
+            "status": mde["status"],
+            "reason": mde.get("reason"),
+            "value": result.get("mde"),
+            "alpha": result.get("alpha"),
+            "power": result.get("target_power"),
+            "baseline_rate": (result.get("assumptions") or {}).get("p_base"),
+            "n": (result.get("assumptions") or {}).get("n_tasks"),
+            "assumptions": result.get("assumptions"),
+            "design": mde.get("design"),
+            "note": result.get("note"),
+        },
+        "cost": {
+            "delta_per_resolved_usd": None if cb is None or cc is None else cc - cb,
+            "complete": a["cost"]["complete"],
+        },
+        "flip_rule": "task flips when its pass fraction over the paired seeds changes; fixed = candidate higher, broken = lower",
+        "flips": flips,
+        "excluded": excluded,
+        "analysis": a,
+        "synthetic": False,
+    }
+    out["synthetic"] = bool(out["base"]["synthetic"] or out["candidate"]["synthetic"])
+    out["gate"] = gate
+    return out
+
+
+def comparison_view(conn: Conn, comparison_id: str) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT * FROM comparisons WHERE comparison_id=%s", (comparison_id,)
+    ).fetchone()
+    if row is None:
+        raise KeyError("comparison")
+    gates = conn.execute(
+        "SELECT policy_id, policy_digest, gate FROM gate_checks WHERE comparison_id=%s"
+        " ORDER BY created_at DESC LIMIT 1",
+        (comparison_id,),
+    ).fetchone()
+    return _shape(conn, row, _gate_shape(gates["policy_id"], gates["gate"]) if gates else None)
+
+
+def list_comparisons(conn: Conn, limit: int, offset: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT c.comparison_id, c.base_run_id, c.candidate_run_id, c.created_at, g.gate->>'verdict' AS verdict"
+        " FROM comparisons c LEFT JOIN LATERAL (SELECT gate FROM gate_checks WHERE comparison_id=c.comparison_id"
+        " ORDER BY created_at DESC LIMIT 1) g ON true ORDER BY c.created_at DESC, c.comparison_id LIMIT %s OFFSET %s",
+        (limit, offset),
+    ).fetchall()
+    return [
+        {
+            "comparison_id": r["comparison_id"],
+            "base_run_id": r["base_run_id"],
+            "candidate_run_id": r["candidate_run_id"],
+            "created_at": r["created_at"].isoformat(),
+            "verdict": r["verdict"],
+        }
+        for r in rows
+    ]
+
+
+def list_policies(conn: Conn, limit: int, offset: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT policy_id, digest AS version, created_at FROM policies"
+        " ORDER BY created_at DESC, policy_id LIMIT %s OFFSET %s",
+        (limit, offset),
+    ).fetchall()
+    for r in rows:
+        r["created_at"] = r["created_at"].isoformat()
+    return rows
+
+
+def policy_view(conn: Conn, policy_id: str) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT policy_id, digest AS version, policy, created_at FROM policies WHERE policy_id=%s",
+        (policy_id,),
+    ).fetchone()
+    if row is None:
+        raise KeyError("policy")
+    row["created_at"] = row["created_at"].isoformat()
+    return {"schema_version": 1, **row}
+
+
+def register_policy(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
+    analysis = _analysis()
+    try:
+        policy = analysis.GatePolicy.from_dict(body)
+    except (ValueError, TypeError) as exc:
+        raise RegistryError(f"invalid gate policy: {exc}") from exc
+    row = conn.execute("SELECT digest FROM policies WHERE policy_id=%s", (policy.name,)).fetchone()
+    if row:
+        if row["digest"] != policy.digest:
+            raise Conflict(
+                f"policy {policy.name} exists with different thresholds; register a new name"
+            )
+        return {
+            "schema_version": 1,
+            "policy_id": policy.name,
+            "version": policy.digest,
+            "created": False,
+        }
+    conn.execute(
+        "INSERT INTO policies (policy_id, digest, policy) VALUES (%s,%s,%s)",
+        (policy.name, policy.digest, Jsonb(policy.to_dict())),
+    )
+    return {
+        "schema_version": 1,
+        "policy_id": policy.name,
+        "version": policy.digest,
+        "created": True,
+    }
+
+
+def _gate_shape(policy_id: str, gate: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "verdict": gate["verdict"],
+        "policy_id": policy_id,
+        "policy_version": gate["policy_digest"],
+        "thresholds": gate["policy"],
+        "reasons": gate["reasons"],
+        "raw": gate,
+    }
+
+
+def check_gate(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
+    if set(body) - {"comparison_id", "policy_id", "schema_version"} or not {
+        "comparison_id",
+        "policy_id",
+    } <= set(body):
+        raise RegistryError("gate check takes comparison_id and policy_id")
+    analysis = _analysis()
+    row = conn.execute(
+        "SELECT * FROM comparisons WHERE comparison_id=%s", (body["comparison_id"],)
+    ).fetchone()
+    pol = conn.execute("SELECT * FROM policies WHERE policy_id=%s", (body["policy_id"],)).fetchone()
+    if row is None:
+        raise KeyError("comparison")
+    if pol is None:
+        raise KeyError("policy")
+    policy = analysis.GatePolicy.from_dict(pol["policy"])
+    done = conn.execute(
+        "SELECT gate, analysis FROM gate_checks WHERE comparison_id=%s AND policy_id=%s AND"
+        " policy_digest=%s",
+        (row["comparison_id"], pol["policy_id"], pol["digest"]),
+    ).fetchone()
+    if done:
+        gate, used = done["gate"], done["analysis"]
+    else:
+        used = row["analysis"]
+        if row["confidence"] != policy.confidence:
+            # Recompute from the frozen task-level rows at the policy's confidence (deterministic seed).
+            params = row["params"]
+            used = analysis.compare(
+                result_rows(conn, row["base_run_id"]),
+                result_rows(conn, row["candidate_run_id"]),
+                confidence=policy.confidence,
+                bootstrap_resamples=params["bootstrap_resamples"],
+                bootstrap_seed=params["bootstrap_seed"],
+            )
+        gate = analysis.evaluate_gate(used, policy, mde=row["mde"])
+        conn.execute(
+            "INSERT INTO gate_checks (comparison_id, policy_id, policy_digest, analysis, gate)"
+            " VALUES (%s,%s,%s,%s,%s)",
+            (row["comparison_id"], pol["policy_id"], pol["digest"], Jsonb(used), Jsonb(gate)),
+        )
+    shaped = _shape(conn, {**row, "analysis": used}, _gate_shape(pol["policy_id"], gate))
+    est = shaped["estimate"]
+    return {
+        "schema_version": 1,
+        "verdict": gate["verdict"],
+        "reasons": gate["reasons"],
+        "policy": {"id": pol["policy_id"], "version": pol["digest"], "thresholds": pol["policy"]},
+        "estimate": est,
+        "n_pairs": shaped["n_pairs"],
+        "mde": {
+            "value": shaped["mde"]["value"],
+            "assumptions": shaped["mde"]["assumptions"],
+            "status": shaped["mde"]["status"],
+            "reason": shaped["mde"]["reason"],
+        },
+        "cost": shaped["cost"],
+        "flips": [{"task_id": f["task_id"], "direction": f["direction"]} for f in shaped["flips"]],
+        "comparison_id": row["comparison_id"],
+        "base_run_id": row["base_run_id"],
+        "candidate_run_id": row["candidate_run_id"],
+        "synthetic": shaped["synthetic"],
+        "design_support": shaped["design_support"],
+        "gate": gate,
+        "analysis": used,
+    }

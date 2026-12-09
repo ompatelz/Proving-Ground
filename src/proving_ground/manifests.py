@@ -40,7 +40,7 @@ def loads_task(source: bytes | str) -> Task:
         raise ValueError("Unsupported manifest schema_version")
     spec = data["task"]
     fields = {"task_id", "suite_version", "files", "writable_paths", "scorer"}
-    if not isinstance(spec, dict) or set(spec) != fields:
+    if not isinstance(spec, dict) or not fields <= set(spec) <= fields | {"issue"}:
         raise ValueError("Task fields do not match version-one schema")
     for key in ("task_id", "suite_version", "scorer"):
         if not isinstance(spec[key], str) or not spec[key].strip():
@@ -58,6 +58,13 @@ def loads_task(source: bytes | str) -> Task:
             text.encode("utf-8")
         except UnicodeEncodeError as exc:
             raise ValueError("Text must be valid Unicode (no lone surrogates)") from exc
+    issue = spec.get("issue", "")
+    if not isinstance(issue, str) or len(issue) > 20_000:
+        raise ValueError("issue must be a string of at most 20000 characters")
+    try:
+        issue.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("Text must be valid Unicode (no lone surrogates)") from exc
     writable = spec["writable_paths"]
     if not isinstance(writable, list) or not all(isinstance(p, str) for p in writable):
         raise ValueError("writable_paths must be a list of strings")
@@ -69,6 +76,7 @@ def loads_task(source: bytes | str) -> Task:
         files=tuple(sorted(files.items())),
         writable_paths=tuple(sorted(writable)),
         scorer=spec["scorer"],
+        issue=issue,
     )
 
 
@@ -76,4 +84,6 @@ def dump_task(task: Task) -> str:
     spec = asdict(task)
     spec["files"] = dict(sorted(task.files))
     spec["writable_paths"] = sorted(task.writable_paths)
+    if not task.issue:
+        del spec["issue"]  # keep exported v1 manifests byte-identical for issue-less tasks
     return json.dumps({"schema_version": 1, "task": spec}, indent=2, allow_nan=False) + "\n"

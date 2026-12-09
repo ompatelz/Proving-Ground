@@ -1,0 +1,57 @@
+# Local deployment: PostgreSQL, migrations, API and the budget proxy.
+# Run the worker on the host (`uv run proving-ground worker`): it launches agent sandboxes through
+# the host Docker engine, so it is deliberately not given the engine socket inside a container.
+name: proving-ground
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: pg
+      POSTGRES_DB: pg
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+    ports: ["127.0.0.1:${PG_DB_PORT:-5432}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pg -d pg"]
+      interval: 3s
+      retries: 20
+    networks: [backend]
+  migrate:
+    build: .
+    command: ["proving-ground", "migrate"]
+    environment: &dburl
+      PG_DATABASE_URL: postgresql://pg:${POSTGRES_PASSWORD}@db:5432/pg
+    depends_on: {db: {condition: service_healthy}}
+    networks: [backend]
+  api:
+    build: .
+    command: ["proving-ground", "serve", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *dburl
+      PG_API_TOKEN: ${PG_API_TOKEN:?}
+      PG_READ_TOKEN: ${PG_READ_TOKEN:-}
+    ports: ["127.0.0.1:${PG_API_PORT:-8000}:8000"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    networks: [backend]
+  budget-proxy:
+    build: .
+    command: ["proving-ground", "proxy", "--host", "0.0.0.0", "--port", "8081"]
+    environment:
+      <<: *dburl
+      PG_PROVIDER: ${PG_PROVIDER:-cassette}
+      PG_CASSETTE: ${PG_CASSETTE:-}
+      PG_PROVIDER_BASE_URL: ${PG_PROVIDER_BASE_URL:-}
+      PG_PROVIDER_API_KEY: ${PG_PROVIDER_API_KEY:-}
+      PG_PROVIDER_MODELS: ${PG_PROVIDER_MODELS:-mock-model}
+      PG_REAL_SPEND_CAP_MICRO_USD: ${PG_REAL_SPEND_CAP_MICRO_USD:-0}
+    volumes: ["./cassettes:/cassettes:ro"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    networks: [backend, agents, egress]
+networks:
+  backend: {}
+  egress: {}
+  # Agent sandboxes join only this network; "internal" has no route out, so the proxy is the only
+  # reachable host. Worker env: PG_AGENT_NETWORK=pg-agents PG_AGENT_PROXY_URL=http://budget-proxy:8081
+  agents: {name: pg-agents, internal: true}
+volumes:
+  pgdata: {}
