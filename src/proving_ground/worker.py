@@ -18,7 +18,7 @@ from psycopg_pool import ConnectionPool
 
 from proving_ground import budget, leases, sandbox
 from proving_ground.contracts import Submission
-from proving_ground.db import Conn, make_pool
+from proving_ground.db import Conn, deployment_id, make_pool
 from proving_ground.manifests import loads_task
 from proving_ground.scorer import RUNNER_HASH, DockerScorer
 
@@ -59,6 +59,8 @@ class Worker:
         self.shutdown = threading.Event()
         self._commit = code_commit()
         self._last_sweep = 0.0
+        with self.pool.connection() as conn:
+            self.deployment = deployment_id(conn)
 
     # -- lifecycle -----------------------------------------------------------------------------
     def run(self, slots: int = 1) -> None:
@@ -96,7 +98,7 @@ class Worker:
             return
         self._last_sweep = time.monotonic()
         try:
-            containers = sandbox.list_managed_containers()
+            containers = sandbox.list_managed_containers(self.deployment)
         except (OSError, subprocess.TimeoutExpired):
             return
         with self.pool.connection() as conn:
@@ -189,6 +191,7 @@ class Worker:
             name=f"pg-agent-{claim['trial_id'][:12]}-{claim['attempt_no']}-{uuid.uuid4().hex[:6]}",
             labels={
                 "pg.managed": "1",
+                "pg.deployment": self.deployment,
                 "pg.attempt": f"{claim['trial_id']}/{claim['attempt_no']}",
             },
             image=agent["image"],
