@@ -84,3 +84,12 @@ def emit(conn: Conn, run_id: str, trial_id: str | None, kind: str, **payload: ob
         "INSERT INTO events (run_id, trial_id, kind, payload) VALUES (%s, %s, %s, %s)",
         (run_id, trial_id, kind, Jsonb(payload)),
     )
+
+
+def deployment_id(conn: Conn) -> str:
+    """Short id of this database cluster+name; labels sandboxes so platforms never touch each other's."""
+    row = conn.execute(
+        "SELECT system_identifier::text AS sid, current_database() AS db FROM pg_control_system()"
+    ).fetchone()
+    assert row is not None
+    return hashlib.sha256(f"{row['sid']}/{row['db']}".encode()).hexdigest()[:12]

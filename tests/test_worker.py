@@ -89,17 +89,15 @@ def test_crash_and_timeout_are_agent_outcomes_not_infra(pool):
 
 
 def test_agent_container_is_isolated_and_gone(pool):
-    import subprocess
-
     with pool.connection() as c:
         make_run(c, request_id="iso", config={"patches": syn.gold_patches()}, task_ids=["syn-add"])
     drain(pool)
-    left = subprocess.run(
-        ["docker", "ps", "-a", "--filter", "label=pg.managed=1", "-q"],
-        capture_output=True,
-        text=True,
-    )
-    assert left.stdout.strip() == ""  # --rm and bounded cleanup leave nothing behind
+    from proving_ground import sandbox
+    from proving_ground.db import deployment_id
+
+    with pool.connection() as c:
+        left = sandbox.list_managed_containers(deployment_id(c))
+    assert left == []  # --rm and bounded cleanup leave nothing behind
 
 
 def test_artifacts_provenance_and_no_scorer_in_agent_bundle(pool):

@@ -229,21 +229,24 @@ def run_agent(
     return AgentRun(outcome, code, lines, b"".join(tail).decode("utf-8", "replace"))
 
 
-def list_managed_containers() -> list[tuple[str, str]]:
-    """(name, attempt label) of every platform-managed agent container, running or stopped."""
+def list_managed_containers(deployment: str) -> list[tuple[str, str]]:
+    """(name, attempt label) of this deployment's agent containers, running or stopped.
+
+    Scoped by deployment id so one engine can safely host several independent platforms
+    (e.g. a developer's stack and a CI stack) without sweeping each other's sandboxes."""
     out = subprocess.run(
         [
             "docker",
             "ps",
             "-a",
             "--filter",
-            "label=pg.managed=1",
+            f"label=pg.deployment={deployment}",
             "--format",
-            '{{.Names}}\t{{.Label "pg.attempt"}}',
+            '{{.Names}}	{{.Label "pg.attempt"}}',
         ],
         capture_output=True,
         text=True,
         timeout=20,
         check=False,
     )
-    return [tuple(line.split("\t", 1)) for line in out.stdout.splitlines() if "\t" in line]  # type: ignore[misc]
+    return [tuple(line.split("	", 1)) for line in out.stdout.splitlines() if "	" in line]  # type: ignore[misc]

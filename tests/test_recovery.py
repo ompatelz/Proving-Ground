@@ -27,12 +27,13 @@ def _wait(pool, sql, timeout=90):
     raise AssertionError(f"timed out waiting for: {sql}")
 
 
-def _managed():
-    return subprocess.run(
-        ["docker", "ps", "-a", "--filter", "label=pg.managed=1", "-q"],
-        capture_output=True,
-        text=True,
-    ).stdout.split()
+def _managed(pool):
+    from proving_ground import sandbox
+    from proving_ground.db import deployment_id
+
+    with pool.connection() as c:
+        dep = deployment_id(c)
+    return sandbox.list_managed_containers(dep)
 
 
 def test_killed_worker_mid_trial_is_recovered_with_one_authoritative_result(pool, db_url):
@@ -54,19 +55,21 @@ def test_killed_worker_mid_trial_is_recovered_with_one_authoritative_result(pool
     try:
         _wait(pool, "SELECT count(*) n FROM attempts WHERE status='running'")
         _wait_container = time.monotonic() + 60
-        while not _managed() and time.monotonic() < _wait_container:
+        while not _managed(pool) and time.monotonic() < _wait_container:
             time.sleep(0.3)
-        assert _managed(), "agent container should be running when the worker dies"
+        assert _managed(pool), "agent container should be running when the worker dies"
         first.kill()  # hard kill: no cleanup, container and lease are orphaned
         first.wait()
     finally:
         first.kill()
-    assert _managed(), "orphaned container survives the worker (this is what recovery must handle)"
+    assert _managed(pool), (
+        "orphaned container survives the worker (this is what recovery must handle)"
+    )
     second = subprocess.Popen(cmd, env=env, stderr=subprocess.DEVNULL)
     try:
         _wait(pool, "SELECT count(*) n FROM trials WHERE status='completed'", 120)
         end = time.monotonic() + 40
-        while _managed() and time.monotonic() < end:  # periodic sweep removes the orphan
+        while _managed(pool) and time.monotonic() < end:  # periodic sweep removes the orphan
             time.sleep(1)
     finally:
         second.kill()
@@ -79,7 +82,7 @@ def test_killed_worker_mid_trial_is_recovered_with_one_authoritative_result(pool
         results = c.execute("SELECT status, resolved, attempt_no FROM results").fetchall()
     assert attempts == [(1, "lease_expired"), (2, "finished")]
     assert results == [{"status": "completed", "resolved": True, "attempt_no": 2}]
-    assert _managed() == []
+    assert _managed(pool) == []
 
 
 def test_graceful_shutdown_requeues_and_restart_finishes(pool):
@@ -101,7 +104,7 @@ def test_graceful_shutdown_requeues_and_restart_finishes(pool):
     with pool.connection() as c:
         assert c.execute("SELECT status FROM trials").fetchone()["status"] == "completed"
         assert c.execute("SELECT count(*) n FROM results").fetchone()["n"] == 1
-    assert _managed() == []
+    assert _managed(pool) == []
 
 
 def test_cancel_stops_running_agent_and_queued_trials(pool):
@@ -128,4 +131,4 @@ def test_cancel_stops_running_agent_and_queued_trials(pool):
     with pool.connection() as c:
         statuses = {r["status"] for r in c.execute("SELECT status FROM results")}
         view = c.execute("SELECT count(*) n FROM attempts WHERE status='running'").fetchone()["n"]
-    assert statuses == {"cancelled"} and view == 0 and _managed() == []
+    assert statuses == {"cancelled"} and view == 0 and _managed(pool) == []
