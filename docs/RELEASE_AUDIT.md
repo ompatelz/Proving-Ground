@@ -10,7 +10,7 @@ what is missing. **It is not a completion claim: the project is not complete unt
 |---|---|---|---|
 | **[M]** | `origin/main` | `92c7ff8` | includes #8 analysis, #9 importers, #10 dashboard/action, #11 platform, #13 client CLI, #14 artifacts, #15 binding/controls/flakiness, #16 Anvil adapter, #17 annotations |
 | pending | PR #18 `ompatelz/pg-bound-exec` | `0785a59` | executes image-bound imported tasks; **under scorer review; reviewer-requested fixes (unbounded log output, disk use, exit-code handling, image identity) not merged. Not audited here: nothing in it is counted below.** |
-| pending | queue-benchmark worker | none | not started behind #18 |
+| pending | queue-benchmark worker | none | queue-only synthetic 1000-trial load tool (registry/lease/complete) plus clean Compose smoke; independent of #18; not a bound benchmark |
 | not audited | PR #19 `fix/reproducible-results-export` | `488eeef` | another contributor's open work (F21); untouched |
 
 After #18 merges and its scorer fixes land, rows F2, F4, F5, F8 (scorer limits), F9, F14 and the gates must be
@@ -137,7 +137,7 @@ F12, F13, F14, F17, F18, F19, F21, F24; **A** none. Several V rows are scoped as
 ## Completion plan (ordered)
 
 1. **Merge #18 after scorer review** (bounded logs, disk, exit handling, image identity), then re-audit F2, F4, F5, F8,
-   F9, F14 and Gates A/D. Build the queue-benchmark worker.
+   F9, F14 and Gates A/D. Land the queue-only load tool and Compose smoke (independent of #18; it does not close Gate D).
 2. Wire "controls attested" into run/comparison policy if the owner wants a block (F5); decide D4.
 3. F21: export-and-recompute test (PR #19 or equivalent). F13: trace-has-no-reasoning regression test.
 4. F24: run the action in a real workflow on a throwaway branch; exercise comment posting.
@@ -150,7 +150,7 @@ F12, F13, F14, F17, F18, F19, F21, F24; **A** none. Several V rows are scoped as
 
 | Command | Result in this audit |
 |---|---|
-| `uv run pytest -q` on `main` 92c7ff8 (default; DB/Docker opt-ins off) | **700 passed, 107 skipped, 1 failed** (Anvil smoke: Docker launch failure 125 inside the full run; passed on re-run alone; needs a locally built image, not in CI) |
+| `uv run pytest -q` on `main` 92c7ff8 (PG/Docker opt-ins off, but the Anvil smoke auto-runs when `pg-anvil-adapter:local` exists) | **700 passed, 107 skipped, 1 failed** (Anvil smoke: Docker `launch_failed`, exit 125, inside the full run; passed alone; later full runs passed; **cause under investigation, not a clean pass**; needs a locally built image, not in CI) |
 | `docker compose --env-file .env.example config` | parses; stack **not started** (avoided duplicating shared services) |
 | `PG_PLATFORM_TESTS=1`, `PG_DOCKER_TESTS=1` suites, `node --test "dashboard/tests/*.test.mjs"` | **not re-run here**; last evidence: CI `container-controls`, `platform-runtime`, `dashboard-tests` green at each merged PR head |
 | Live demo, client-CLI live flow, Anvil smoke | run earlier by their PR authors on hand-started stacks (see `docs/CLIENT_CLI.md`, `adapters/anvil/README.md`); not repeated |

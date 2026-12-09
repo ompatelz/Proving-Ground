@@ -24,10 +24,10 @@ short narrative. Historical notes are at the end and are superseded by everythin
 
 ## Verification on `main` 92c7ff8 (this machine, Windows, Docker Desktop)
 
-* `uv run pytest -q` (default, no database, no Docker opt-ins): **700 passed, 107 skipped, 1 failed.** The
+* `uv run pytest -q` (default: no PostgreSQL or `PG_DOCKER_TESTS` opt-ins; **but the Anvil smoke runs automatically whenever a local `pg-anvil-adapter:local` image exists**, so the result depends on this machine's Docker state): **700 passed, 107 skipped, 1 failed.** The
   failure was `test_anvil_adapter.py::test_real_anvil_in_real_sandbox_gives_valid_unresolved_result`, a
   Docker `launch_failed` (exit 125) during the full run; the same test passed when re-run alone. It needs the
-  locally built Anvil image and is not part of CI. Treated as a transient engine failure, not a code verdict.
+  locally built Anvil image and is not part of CI. This is **not a clean pass**: the cause is under investigation (see the follow-up in the release audit); do not read it as passing.
 * The skipped tests are the PostgreSQL (`PG_PLATFORM_TESTS`) and Docker (`PG_DOCKER_TESTS`) suites. They are
   **not re-run by this docs update**; their last recorded results are the CI jobs `container-controls` and
   `platform-runtime` on the merged PRs (green at each merge head). Run them with the commands in the README.
@@ -41,8 +41,9 @@ short narrative. Historical notes are at the end and are superseded by everythin
   isolated export, hidden-test scoring, enforced F2P/P2P case sets and verified controls. Reviewer-requested
   scorer fixes (unbounded log output, disk use, exit-code handling, image identity) are **not merged**. Until
   it merges, `POST /v1/runs` on a bound suite returns 501 and no public-benchmark task can run.
-* **Queue-benchmark worker:** the worker that would execute a pinned benchmark subset from the queue is
-  pending behind PR #18.
+* **Queue-benchmark worker (pending, independent of #18):** a queue-only synthetic 1000-trial load tool that
+  drives the registry, lease and complete paths, plus a clean Compose smoke. It does not execute bound or
+  public-benchmark tasks; the real bound benchmark (Gate D) stays absent.
 * PR #19 (reproducible export of stored comparison inputs, F21) is another contributor's open work and is
   not audited here.
 * **Measured outcomes (none exist):** a real agent run under a capped budget; a pinned public subset passing

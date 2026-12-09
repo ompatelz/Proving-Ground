@@ -25,8 +25,8 @@ and no real GitHub pull-request gate run. Do not quote any of those.
 | Anvil adapter | **local-only, mock mode** smoke (no model, cannot edit) | `adapters/anvil/` |
 
 **Pending, not merged:** PR #18 (`ompatelz/pg-bound-exec`: run image-bound imported tasks, scorer
-hardening for unbounded log/disk/exit/image identity; under scorer review) and a queue-benchmark
-worker. Until they land and the final gates pass, the project is **not complete**: see the
+hardening for unbounded log/disk/exit/image identity; under scorer review) and a queue-only synthetic
+1000-trial load tool with a clean Compose smoke (independent of bound execution). Until they land and the final gates pass, the project is **not complete**: see the
 requirement-by-requirement [release audit](docs/RELEASE_AUDIT.md), which is the source of truth for
 what is verified, partial or absent.
 
@@ -63,7 +63,7 @@ docker compose up -d --build      # db, migrate, api (127.0.0.1:8000), budget-pr
 docker compose ps
 ```
 
-Change `PG_DB_PORT` / `PG_API_PORT` in `.env` if 5432 / 8000 are taken. Compose does not start the
+`compose.yaml` publishes `127.0.0.1:${PG_DB_PORT:-5432}` and `127.0.0.1:${PG_API_PORT:-8000}` (both set in `.env.example`); change them in `.env` if those ports are taken (checked with `docker compose config`: 15432/18000 render as published ports). Point `PG_DATABASE_URL`, `--api` and `PG_API_URL` below at the ports you chose. Compose does not start the
 worker: it needs the host Docker engine to launch agent sandboxes.
 
 ### 4. Run the host worker
@@ -87,8 +87,9 @@ uv run proving-ground demo --api http://127.0.0.1:8000     # writes artifacts/pl
 ```powershell
 $env:PG_API_URL      = "http://127.0.0.1:8000"
 $env:PG_CLIENT_TOKEN = "<PG_READ_TOKEN from .env>"       # the write token only for --apply verbs
+New-Item -ItemType Directory -Force artifacts | Out-Null   # --out needs an existing directory
 uv run python -m proving_ground.client_cli runs list
-uv run python -m proving_ground.client_cli runs results <run_id> --out artifacts/results.json
+uv run python -m proving_ground.client_cli --out artifacts/results.json runs results <run_id>   # global options go before the command
 ```
 
 Full command list, exit codes and safety rules: [docs/CLIENT_CLI.md](docs/CLIENT_CLI.md). Installed
