@@ -247,3 +247,93 @@ def test_redirect_never_forwards_credentials():
         target.shutdown()
         hop.shutdown()
     assert got == []
+
+
+def test_request_ids_separate_content_from_invocation():
+    spec = load("spec.json")
+    keys = {side: pg.cache_identity(spec, side) for side in ("base", "candidate")}
+    seen: list = []
+
+    class Client:
+        def call(self, method, path, body=None):
+            seen.append((path, body))
+            if path == "/v1/runs":
+                return {
+                    "run_id": "base-1"
+                    if body["reuse_completed"]
+                    else "cand-" + body["client_request_id"][:8]
+                }
+            if path == "/v1/comparisons":
+                return {"comparison_id": "c"}
+            return {"status": "completed", "verdict": "pass"}
+
+    def go(inv):
+        seen.clear()
+        pg.evaluate(Client(), spec, "p", poll_s=0, sleep=lambda s: None, invocation_id=inv)
+        runs = [b for p, b in seen if p == "/v1/runs"]
+        comp = next(b for p, b in seen if p == "/v1/comparisons")
+        return runs[0]["client_request_id"], runs[1]["client_request_id"], comp["client_request_id"]
+
+    a, b = go("inv-1"), go("inv-2")
+    assert a[0] == b[0] == keys["base"]  # base reuse is content based
+    assert (
+        a[1] != b[1] and a[1] != keys["candidate"]
+    )  # identical spec, new invocation, new candidate
+    assert go("inv-1") == a  # retry of one invocation is stable
+    assert a[2] != b[2]  # comparison follows the candidate run chosen
+
+
+def test_comparison_identity_covers_run_ids():
+    spec = load("spec.json")
+    sent = []
+
+    def run(cand_id):
+        class Client:
+            def call(self, method, path, body=None):
+                if path == "/v1/runs":
+                    return {"run_id": cand_id if not body["reuse_completed"] else "base-1"}
+                if path == "/v1/comparisons":
+                    sent.append(body["client_request_id"])
+                    return {"comparison_id": "c"}
+                return {"status": "completed", "verdict": "pass"}
+
+        pg.evaluate(Client(), spec, "p", poll_s=0, sleep=lambda s: None, invocation_id="same")
+
+    run("cand-A")
+    run("cand-B")
+    assert sent[0] != sent[1]
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda s: s.update(suite=["x"]),
+        lambda s: s.update(suite="x"),
+        lambda s: s.update(task_hashes=[["a"]]),
+        lambda s: s.update(task_hashes="abc"),
+        lambda s: s.update(seeds=[[1]]),
+        lambda s: s.update(seeds=[{"a": 1}]),
+        lambda s: s.update(budgets=[1]),
+        lambda s: s.update(budgets={"a": [1]}),
+        lambda s: s.update(budgets={"a": float("nan")}),
+        lambda s: s.update(budgets={"a": float("inf")}),
+        lambda s: s.update(image_digests=[1]),
+        lambda s: s.update(agents=[]),
+        lambda s: s["agents"].update(base="x"),
+        lambda s: s["agents"]["base"].update(config={"x": float("nan")}),
+        lambda s: s["agents"]["base"].update(config={"x": {1, 2}}),
+        lambda s: s["agents"]["base"].update(git_sha=["a"]),
+        lambda s: s["agents"]["base"].update(image_digest=7),
+    ],
+)
+def test_malformed_spec_is_a_clean_error(mutate):
+    spec = load("spec.json")
+    mutate(spec)
+    with pytest.raises(pg.ActionError):
+        pg.cache_identity(spec, "base")
+
+
+@pytest.mark.parametrize("spec", [None, [], "x", 3])
+def test_non_object_spec_is_a_clean_error(spec):
+    with pytest.raises(pg.ActionError):
+        pg.cache_identity(spec, "base")

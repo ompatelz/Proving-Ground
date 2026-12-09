@@ -8,6 +8,7 @@ Proving Ground service in its own sandboxes; this script only sends identifiers 
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -15,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -36,35 +38,49 @@ def _need(cond: bool, msg: str) -> None:
         raise ActionError(msg)
 
 
-def cache_identity(spec: dict[str, Any], side: str) -> str:
-    """Hash of everything that can change a run's result. Mutable references are rejected."""
+def cache_identity(spec: Any, side: str) -> str:
+    """Content identity: hash of everything that can change a run's result.
+
+    Mutable references are rejected. Malformed nested input raises ActionError, never a raw
+    TypeError. This is NOT a request ID: see request_id().
+    """
+    try:
+        return _cache_identity(spec, side)
+    except (TypeError, AttributeError, KeyError, ValueError, RecursionError):
+        raise ActionError("spec is malformed or contains non-JSON or non-finite values") from None
+
+
+def request_id(kind: str, *parts: str) -> str:
+    """Idempotency key for one service request. Distinct kinds and parts never collide."""
+    return hashlib.sha256(json.dumps([kind, *parts], separators=(",", ":")).encode()).hexdigest()
+
+
+def _cache_identity(spec: dict[str, Any], side: str) -> str:
     _need(side in {"base", "candidate"}, "side must be base or candidate")
-    suite = spec.get("suite") or {}
+    _need(isinstance(spec, dict), "spec must be a JSON object")
+    suite = spec.get("suite")
+    _need(isinstance(suite, dict), "suite must be an object")
     for key in ("suite_id", "version", "hash"):
         _need(isinstance(suite.get(key), str) and suite[key], f"suite.{key} is required")
     _need(bool(SHA256.match(suite["hash"])), "suite.hash must be a 64-character sha256 hex digest")
     tasks = spec.get("task_hashes")
-    _need(
-        isinstance(tasks, list) and tasks and len(set(tasks)) == len(tasks),
-        "task_hashes: unique, non-empty",
-    )
+    _need(isinstance(tasks, list) and bool(tasks), "task_hashes: non-empty list")
     _need(
         all(isinstance(t, str) and SHA256.match(t) for t in tasks), "task_hashes must be sha256 hex"
     )
+    _need(len(set(tasks)) == len(tasks), "task_hashes must be unique")
     seeds = spec.get("seeds")
-    _need(
-        isinstance(seeds, list) and seeds and len(set(seeds)) == len(seeds),
-        "seeds: unique, non-empty",
-    )
+    _need(isinstance(seeds, list) and bool(seeds), "seeds: non-empty list")
     _need(all(type(s) is int and s >= 0 for s in seeds), "seeds must be non-negative integers")
-    budgets = spec.get("budgets") or {}
+    _need(len(set(seeds)) == len(seeds), "seeds must be unique")
+    budgets = spec.get("budgets")
+    _need(isinstance(budgets, dict) and bool(budgets), "budgets must be a non-empty object")
     _need(
-        bool(budgets)
-        and all(
-            isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+        all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
             for v in budgets.values()
         ),
-        "budgets must be positive numbers",
+        "budgets must be finite positive numbers",
     )
     for key in ("scorer_version", "analysis_version"):
         _need(isinstance(spec.get(key), str) and spec[key], f"{key} is required")
@@ -75,7 +91,12 @@ def cache_identity(spec: dict[str, Any], side: str) -> str:
         and all(isinstance(d, str) and DIGEST.search(d) for d in digests),
         "image_digests must be pinned by sha256 digest, not by tag",
     )
-    agent = (spec.get("agents") or {}).get(side) or {}
+    agents = spec.get("agents")
+    _need(
+        isinstance(agents, dict) and isinstance(agents.get(side), dict),
+        f"agents.{side} is required",
+    )
+    agent = agents[side]
     _need(
         bool(SHA40.match(str(agent.get("git_sha", "")))),
         f"agents.{side}.git_sha must be a full commit hash",
@@ -206,20 +227,33 @@ def evaluate(
     timeout_s: float = 3600,
     poll_s: float = 10,
     sleep=time.sleep,
+    invocation_id: str | None = None,
 ) -> dict[str, Any]:
-    """Base (reused when its identity matches a finished run) and candidate, then compare and gate."""
+    """Reuse a finished base run by content, start a fresh candidate run, compare and gate.
+
+    Idempotency: the base run's request ID is its content identity, so any workflow reuses a
+    finished base. The candidate's request ID is scoped to this invocation (content identity plus
+    invocation_id), so a repeated evaluation of an identical spec starts a new run while a retry
+    of the same invocation returns the same run. The comparison's request ID covers the actual
+    run IDs selected, so it can never return a comparison made against different runs.
+    """
+    invocation = invocation_id or uuid.uuid4().hex
+    _need(bool(re.fullmatch(r"[\w.:/-]{1,200}", invocation)), "invocation id has unsafe characters")
+    keys = {side: cache_identity(spec, side) for side in ("base", "candidate")}
+    request_ids = {
+        "base": keys["base"],
+        "candidate": request_id("candidate-run", keys["candidate"], invocation),
+    }
     ids = {}
     for side in ("base", "candidate"):
-        key = cache_identity(spec, side)
-        agent = spec["agents"][side]
         run = client.call(
             "POST",
             "/v1/runs",
             {
-                "client_request_id": key,
-                "cache_identity": key,
+                "client_request_id": request_ids[side],
+                "cache_identity": keys[side],
                 "reuse_completed": side == "base",
-                "agent": agent,
+                "agent": spec["agents"][side],
                 "suite": spec["suite"],
                 "task_hashes": spec["task_hashes"],
                 "seeds": spec["seeds"],
@@ -247,9 +281,9 @@ def evaluate(
         "POST",
         "/v1/comparisons",
         {
-            "client_request_id": cache_identity(spec, "base")
-            + ":"
-            + cache_identity(spec, "candidate"),
+            "client_request_id": request_id(
+                "comparison", ids["base"], ids["candidate"], keys["base"], keys["candidate"]
+            ),
             "base_run_id": ids["base"],
             "candidate_run_id": ids["candidate"],
         },
@@ -262,6 +296,7 @@ def evaluate(
         "comparison_id": comp["comparison_id"],
         "base_run_id": ids["base"],
         "candidate_run_id": ids["candidate"],
+        "invocation_id": invocation,
     }
 
 
@@ -374,6 +409,15 @@ def post_comment(
         gh("POST", f"{base}/{pr}/comments", {"body": body})
 
 
+def default_invocation(env: Any) -> str | None:
+    """One GitHub job attempt = one invocation; a re-run attempt starts a fresh candidate."""
+    parts = [
+        env.get(k)
+        for k in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_JOB")
+    ]
+    return "/".join(parts) if all(parts) else None  # None: evaluate() makes a random one
+
+
 # ---------- CLI ----------
 def _load(path: str) -> Any:
     try:
@@ -426,7 +470,11 @@ def main(argv: list[str] | None = None) -> int:
             token = env.get("PG_API_TOKEN", "")
             _need(bool(token), "PG_API_TOKEN is not set")
             verdict = evaluate(
-                Client(args.api_url, token), _load(args.spec), args.policy, args.timeout_s
+                Client(args.api_url, token),
+                _load(args.spec),
+                args.policy,
+                args.timeout_s,
+                invocation_id=default_invocation(env),
             )
             Path(args.out).write_text(json.dumps(verdict, indent=2), encoding="utf-8")
             print(f"verdict: {verdict.get('verdict')}")
@@ -455,6 +503,9 @@ def main(argv: list[str] | None = None) -> int:
             )
     except ActionError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 3
+    except (KeyError, TypeError, AttributeError):
+        print("error: the service sent a response this action cannot read", file=sys.stderr)
         return 3
     return 0
 
