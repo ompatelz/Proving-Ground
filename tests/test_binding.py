@@ -103,7 +103,8 @@ def test_bind_stores_plans_and_hides_gold_and_tests(api, pool):
     text = view.text
     assert "SECRET_GOLD" not in text and "SECRET_TEST_BODY" not in text and "test_patch" not in text
     body = view.json()
-    assert body["executable"] is False and len(body["plans"]) == 2
+    assert body["executable"] is True and body["controls"]["controls_verified"] is False
+    assert len(body["plans"]) == 2
     plan = body["plans"][0]["plan"]
     assert (
         plan["image"] == DIGEST
@@ -147,7 +148,7 @@ def test_bind_rejects_unpinned_unknown_and_untrusted(api):
 
 
 @requires_platform
-def test_runs_on_bound_suites_are_501_not_faked(api):
+def test_runs_on_bound_suites_need_verified_controls(api):
     suite = _suite_dict()
     assert api.post("/v1/suites/bind", json=_body(suite)).status_code == 201
     agent = _agent(api)["agent_id"]
@@ -162,7 +163,7 @@ def test_runs_on_bound_suites_are_501_not_faked(api):
             "analysis_version": "a",
         },
     )
-    assert r.status_code == 501, r.text
+    assert r.status_code == 409 and "controls" in r.text, r.text
 
 
 @requires_platform
@@ -215,3 +216,22 @@ def test_migration_0004_applies_to_a_database_already_at_a_later_version(db_url)
         c.execute("DELETE FROM schema_migrations WHERE version=4")
     assert db.migrate(db_url) == [4]
     assert db.migrate(db_url) == []
+
+
+@requires_platform
+def test_migrations_apply_in_any_missing_order_and_clean(db_url):
+    import psycopg
+
+    from proving_ground import db
+
+    with psycopg.connect(db_url, autocommit=True) as c:
+        versions = [r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY 1")]
+        assert versions == sorted(versions) and {4, 10, 30} <= set(versions)
+        c.execute("ALTER TABLE agents DROP CONSTRAINT agents_adapter_check")
+        c.execute("ALTER TABLE agents ADD CONSTRAINT agents_adapter_check CHECK (adapter='mock')")
+        c.execute("DELETE FROM schema_migrations WHERE version=30")
+    assert db.migrate(db_url) == [30]
+    with psycopg.connect(db_url, autocommit=True) as c:
+        c.execute(
+            "INSERT INTO agents VALUES ('x','n','1','control_gold','none','{}','none','0',now())"
+        )

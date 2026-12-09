@@ -28,7 +28,9 @@ class CaseResult:
 
 @dataclass(frozen=True)
 class Score:
-    outcome: Literal["completed", "infra_error", "scorer_timeout", "invalid_submission"]
+    outcome: Literal[
+        "completed", "infra_error", "scorer_timeout", "invalid_submission", "scorer_error"
+    ]
     resolved: bool | None
     detail: str
     cases: tuple[CaseResult, ...] = ()

@@ -4,6 +4,7 @@ import difflib
 import json
 from typing import Any
 
+from proving_ground.binding import parse_manifest
 from proving_ground.db import Conn
 from proving_ground.manifests import loads_task
 from proving_ground.registry import run_view
@@ -130,10 +131,18 @@ def trial_detail(conn: Conn, trial_id: str) -> dict[str, Any]:
         "SELECT manifest FROM suite_tasks WHERE suite_id=%s AND version=%s AND task_id=%s",
         (t["suite_id"], t["suite_version"], t["task_id"]),
     ).fetchone()
-    original = dict(loads_task(manifest["manifest"]).files) if manifest else {}
-    patch = {"files": [], "diff": ""}
+    bound = parse_manifest(manifest["manifest"]) if manifest else None
+    original = dict(loads_task(manifest["manifest"]).files) if manifest and bound is None else {}
+    patch: dict[str, Any] = {"files": [], "diff": ""}
     if "patch" in arts and arts["patch"]["content"] is not None:  # NULL = quota-dropped/pruned
-        patch = _diff(original, json.loads(bytes(arts["patch"]["content"])))
+        reps = json.loads(bytes(arts["patch"]["content"]))
+        if bound is None:
+            patch = _diff(original, reps)
+        else:  # the original repo files are not retained, so no honest diff can be shown
+            patch = {
+                "files": [{"path": p, "added": 0, "removed": 0} for p, _ in reps],
+                "diff": "(full-file replacements; original repository files are not retained)",
+            }
     calls = conn.execute(
         "SELECT actual_micro, tokens_in, tokens_out FROM proxy_calls WHERE trial_id=%s AND"
         " status IN ('settled','charged_unsettled') ORDER BY created_at",

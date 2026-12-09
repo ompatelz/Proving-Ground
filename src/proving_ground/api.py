@@ -119,6 +119,14 @@ def create_app(
         with pool.connection() as conn:
             return _plain(binding.bound_view(conn, suite_id, version))
 
+    @app.post("/v1/suites/{suite_id}/controls/run", dependencies=[Depends(writer)])
+    def start_controls(suite_id: str, version: str) -> dict[str, Any]:
+        def work() -> dict[str, Any]:
+            with pool.connection() as conn:
+                return binding.start_control_runs(conn, suite_id, version)
+
+        return _once_more(work)
+
     @app.post("/v1/suites/controls", dependencies=[Depends(writer)])
     def suite_controls(
         body: dict[str, Any] = JSONBody, authorization: str | None = Header(default=None)

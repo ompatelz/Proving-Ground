@@ -17,11 +17,12 @@ from typing import Any
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from proving_ground import budget, leases, sandbox
-from proving_ground.contracts import Submission
+from proving_ground import bound_exec, budget, leases, sandbox
+from proving_ground.binding import parse_manifest
+from proving_ground.contracts import Submission, fingerprint
 from proving_ground.db import Conn, deployment_id, make_pool
 from proving_ground.manifests import loads_task
-from proving_ground.scorer import RUNNER_HASH, DockerScorer
+from proving_ground.scorer import RUNNER_HASH, DockerScorer, Score
 
 
 def code_commit() -> str:
@@ -132,51 +133,13 @@ class Worker:
         except leases.Fenced:
             pass
 
-    def _execute(self, claim: dict[str, Any]) -> None:
-        done = threading.Event()  # keeps the heartbeat alive through scoring and completion too
-        try:
-            self._attempt(claim, done)
-        finally:
-            done.set()
-
-    def _attempt(self, claim: dict[str, Any], done: threading.Event) -> None:
-        started = time.monotonic()
-        task = loads_task(claim["manifest"])
-        if task.digest != claim["task_hash"]:
-            return self._finish(
-                claim,
-                "scorer_error",
-                None,
-                "stored task no longer matches its hash",
-                [],
-                {},
-                started,
-            )
-        with self.pool.connection() as conn:
-            agent = conn.execute(
-                "SELECT * FROM agents WHERE agent_id=%s", (claim["agent_id"],)
-            ).fetchone()
-            assert agent is not None
-            token = budget.issue_credential(
-                conn, claim["trial_id"], claim["attempt_no"], claim["timeout_s"] + 60
-            )
-        spec = claim["spec"]
-        marker = f"PG_AGENT:{uuid.uuid4().hex}:"
-        bundle = json.dumps(
-            {
-                "task": {
-                    "task_id": task.task_id,
-                    "issue": task.issue,
-                    "writable_paths": list(task.writable_paths),
-                    "files": dict(task.files),
-                },  # scorer text is deliberately absent
-                "seed": claim["seed"],
-                "attempt_no": claim["attempt_no"],
-                "config": agent["config"],
-            }
-        )
-        stop, state = threading.Event(), {"hb": "ok"}
-
+    def _heartbeat(
+        self,
+        claim: dict[str, Any],
+        done: threading.Event,
+        stop: threading.Event,
+        state: dict[str, str],
+    ) -> None:
         def beat() -> None:
             while not done.wait(max(self.lease_s / 3, 0.2)):
                 if self.shutdown.is_set():
@@ -195,8 +158,220 @@ class Worker:
                     stop.set()
                     return
 
-        hb = threading.Thread(target=beat, daemon=True)
-        hb.start()
+        threading.Thread(target=beat, daemon=True).start()
+
+    def _after_stop(self, claim: dict[str, Any], state: dict[str, str], started: float) -> None:
+        if state["hb"] == "shutdown":
+            return self._infra(claim, "worker shutdown")
+        if state["hb"] == "cancel":
+            return self._finish(claim, "cancelled", None, "run cancelled", [], {}, started)
+        return  # fenced: the new lease holder owns the result
+
+    def _after_stop_with(
+        self,
+        claim: dict[str, Any],
+        state: dict[str, str],
+        artifacts: dict[str, bytes],
+        started: float,
+        ledger: dict[str, int] | None,
+    ) -> None:
+        if state["hb"] == "cancel":
+            return self._finish(
+                claim, "cancelled", None, "run cancelled", [], artifacts, started, ledger
+            )
+        return self._after_stop(claim, state, started)
+
+    def _control_attempt(
+        self,
+        claim: dict[str, Any],
+        done: threading.Event,
+        plan: dict[str, Any],
+        control: str,
+        started: float,
+    ) -> None:
+        """Trusted control: no agent container. ``gold`` submits the hidden gold patch, ``empty``
+        submits nothing; both are scored exactly like an agent submission."""
+        stop, state = threading.Event(), {"hb": "ok"}
+        self._heartbeat(claim, done, stop, state)
+        runnable, why = bound_exec.resolve_image(plan["image"], plan["base_commit"])
+        if runnable is None:
+            return self._finish(claim, "scorer_error", None, why, [], {}, started)
+        score = self._score_bound(claim, plan, runnable, None, control == "gold", stop)
+        if state["hb"] != "ok":
+            return self._after_stop(claim, state, started)
+        self._finish_bound(claim, plan, score, {}, started, None, f"control_{control}")
+
+    def _score_bound(
+        self,
+        claim: dict[str, Any],
+        plan: dict[str, Any],
+        runnable: str,
+        reps: list[list[str]] | None,
+        gold: bool,
+        stop: threading.Event,
+    ) -> Score:
+        with self.pool.connection() as conn:
+            hidden = conn.execute(
+                "SELECT gold_patch, test_patch, test_files FROM task_hidden"
+                " WHERE suite_id=%s AND version=%s AND task_id=%s",
+                (claim["suite_id"], claim["suite_version"], claim["task_id"]),
+            ).fetchone()
+        if hidden is None or (gold and not hidden["gold_patch"]):
+            return Score("scorer_error", None, "no hidden gold patch recorded for this task")
+        timeout = min(
+            int(plan["limits"]["timeout_s"]), int(claim["spec"]["budgets"]["score_timeout_s"])
+        )
+        score, _ = bound_exec.score_bound(
+            runnable,
+            plan,
+            hidden,
+            replacements=reps,
+            gold=gold,
+            name=f"pg-score-{claim['trial_id'][:12]}-{claim['attempt_no']}-{uuid.uuid4().hex[:6]}",
+            labels={
+                "pg.managed": "1",
+                "pg.deployment": self.deployment,
+                "pg.attempt": f"{claim['trial_id']}/{claim['attempt_no']}",
+            },
+            stop=stop,
+            timeout_s=timeout,
+        )
+        return score
+
+    def _finish_bound(
+        self,
+        claim: dict[str, Any],
+        plan: dict[str, Any],
+        score: Score,
+        artifacts: dict[str, bytes],
+        started: float,
+        ledger: dict[str, int] | None,
+        role: str,
+    ) -> None:
+        cases = [{"name": c.name, "status": c.status} for c in score.cases]
+        artifacts["score"] = json.dumps(
+            {"outcome": score.outcome, "detail": score.detail, "cases": cases}
+        ).encode()
+        extra = {
+            "plan_hash": claim["task_hash"],
+            "task_image": plan["image"],
+            "bound_scorer": plan["scorer"],
+            "submission_role": role,
+        }
+        if score.outcome == "infra_error":
+            return self._infra(claim, score.detail)
+        if score.outcome == "scorer_error":
+            return self._finish(
+                claim, "scorer_error", None, score.detail, cases, artifacts, started, ledger,
+                extra=extra,
+            )  # fmt: skip
+        if score.outcome == "invalid_submission":
+            return self._finish(
+                claim, "agent_error", False, f"invalid submission: {score.detail}", cases,
+                artifacts, started, ledger, extra=extra,
+            )  # fmt: skip
+        self._finish(
+            claim, "completed", bool(score.resolved), score.detail, cases, artifacts, started,
+            ledger, score=score.outcome, extra=extra,
+        )  # fmt: skip
+
+    def _execute(self, claim: dict[str, Any]) -> None:
+        done = threading.Event()  # keeps the heartbeat alive through scoring and completion too
+        try:
+            self._attempt(claim, done)
+        finally:
+            done.set()
+
+    def _attempt(self, claim: dict[str, Any], done: threading.Event) -> None:
+        started = time.monotonic()
+        plan = parse_manifest(claim["manifest"])
+        if plan is None:
+            task = loads_task(claim["manifest"])
+            if task.digest != claim["task_hash"]:
+                return self._finish(
+                    claim,
+                    "scorer_error",
+                    None,
+                    "stored task no longer matches its hash",
+                    [],
+                    {},
+                    started,
+                )
+        elif fingerprint(plan) != claim["task_hash"]:
+            return self._finish(
+                claim,
+                "scorer_error",
+                None,
+                "stored plan no longer matches its hash",
+                [],
+                {},
+                started,
+            )
+        with self.pool.connection() as conn:
+            agent = conn.execute(
+                "SELECT * FROM agents WHERE agent_id=%s", (claim["agent_id"],)
+            ).fetchone()
+            assert agent is not None
+        control = (
+            agent["adapter"].removeprefix("control_")
+            if agent["adapter"].startswith("control_")
+            else ""
+        )
+        if plan is not None and control:
+            return self._control_attempt(claim, done, plan, control, started)
+        with self.pool.connection() as conn:
+            token = budget.issue_credential(
+                conn, claim["trial_id"], claim["attempt_no"], claim["timeout_s"] + 60
+            )
+        spec = claim["spec"]
+        marker = f"PG_AGENT:{uuid.uuid4().hex}:"
+        stop, state = threading.Event(), {"hb": "ok"}
+        self._heartbeat(claim, done, stop, state)
+        labels = {"pg.managed": "1", "pg.deployment": self.deployment}
+        runnable = ""
+        if plan is None:
+            bundle = json.dumps(
+                {
+                    "task": {
+                        "task_id": task.task_id,
+                        "issue": task.issue,
+                        "writable_paths": list(task.writable_paths),
+                        "files": dict(task.files),
+                    },  # scorer text is deliberately absent
+                    "seed": claim["seed"],
+                    "attempt_no": claim["attempt_no"],
+                    "config": agent["config"],
+                }
+            )
+        else:
+            resolved, why = bound_exec.resolve_image(plan["image"], plan["base_commit"])
+            if resolved is None:
+                return self._finish(claim, "scorer_error", None, why, [], {}, started)
+            runnable = resolved
+            exported = bound_exec.export_repo(
+                runnable,
+                name=f"pg-export-{claim['trial_id'][:12]}-{claim['attempt_no']}-{uuid.uuid4().hex[:6]}",
+                labels={**labels, "pg.attempt": f"{claim['trial_id']}/{claim['attempt_no']}"},
+                plan=plan,
+                stop=stop,
+            )
+            if state["hb"] != "ok":
+                return self._after_stop(claim, state, started)
+            if exported.error:
+                return self._infra(claim, exported.error)
+            bundle = json.dumps(
+                {
+                    "task": {
+                        "task_id": plan["task_id"],
+                        "issue": plan["issue_text"],  # hints, gold and tests never leave the host
+                        "writable_paths": sorted(exported.files),
+                        "files": exported.files,
+                    },
+                    "seed": claim["seed"],
+                    "attempt_no": claim["attempt_no"],
+                    "config": agent["config"],
+                }
+            )
         run = sandbox.run_agent(
             name=f"pg-agent-{claim['trial_id'][:12]}-{claim['attempt_no']}-{uuid.uuid4().hex[:6]}",
             labels={
@@ -264,6 +439,14 @@ class Worker:
             )
         artifacts["patch"] = json.dumps(reps, sort_keys=True).encode()
         artifacts["trace"] = json.dumps(trace).encode()
+        if plan is not None:
+            if state["hb"] != "ok":
+                return self._after_stop_with(claim, state, artifacts, started, ledger)
+            bound_score = self._score_bound(claim, plan, runnable, reps, False, stop)
+            if state["hb"] != "ok":
+                return self._after_stop_with(claim, state, artifacts, started, ledger)
+            return self._finish_bound(claim, plan, bound_score, artifacts, started, ledger, "agent")
+        assert task is not None
         # Fresh trusted container; the agent sandbox is already gone (--rm) and shared nothing.
         scorer = DockerScorer(self.scorer_image, int(spec["budgets"]["score_timeout_s"]))
         score = scorer.score(task, Submission(tuple((p, c) for p, c in reps)))
@@ -316,6 +499,7 @@ class Worker:
         started: float,
         ledger: dict[str, int] | None = None,
         score: str = "",
+        extra: dict[str, Any] | None = None,
     ) -> None:
         agent_id = claim["agent_id"]
         provenance = {
@@ -337,6 +521,10 @@ class Worker:
             "budgets": claim["spec"]["budgets"],
             "synthetic_or_observed": os.environ.get("PG_RESULT_KIND", "unspecified"),
         }
+        if extra:  # image-bound tasks: the identity of what actually scored the trial
+            provenance |= extra
+            provenance["scorer_image"] = extra["task_image"]
+            provenance["scorer_runner_hash"] = bound_exec.RUNNER_HASH
         with self.pool.connection() as conn:
             leases.complete(
                 conn,
