@@ -16,6 +16,11 @@ from proving_ground.synthetic import mock_submission, task
 
 
 def main() -> int:
+    from proving_ground.platform_cli import COMMANDS
+    from proving_ground.platform_cli import main as platform_main
+
+    if len(sys.argv) > 1 and sys.argv[1] in COMMANDS:
+        return platform_main(sys.argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["controls", "validate-task", "export-task", "summary"])
     parser.add_argument("--run-id", help="Stored run ID to inspect")
