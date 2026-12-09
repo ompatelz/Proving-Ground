@@ -464,3 +464,17 @@ def test_artifact_kind_is_validated_and_infra_detail_is_redacted(api, pool):
         "OperationalError: postgresql://pg:hunter2@db:5432/pg Bearer abcdefghijklmnop sk-abcdefghijklmnop"
     )
     assert "hunter2" not in text and "abcdefghijklmnop" not in text
+
+
+def test_list_routes_for_suites_agents_policies(api):
+    _agent(api)
+    api.post("/v1/suites/import", json=syn.import_body())
+    pol = api.post("/v1/policies", json=POLICY | {"name": "p-list"})
+    assert pol.status_code in (200, 201), pol.text
+    for name, key in (("suites", "suite_id"), ("agents", "agent_id"), ("policies", "policy_id")):
+        r = api.get(f"/v1/{name}", params={"limit": 5})
+        assert r.status_code == 200 and r.json()["schema_version"] == 1
+        assert len(r.json()[name]) >= 1 and key in r.json()[name][0]
+    assert api.get("/v1/policies/p-list").json()["policy_id"] == "p-list"
+    assert api.get("/v1/policies/missing").status_code == 404
+    assert api.get("/v1/agents", params={"limit": 0}).status_code == 422

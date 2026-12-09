@@ -266,6 +266,28 @@ def list_comparisons(conn: Conn, limit: int, offset: int) -> list[dict[str, Any]
     ]
 
 
+def list_policies(conn: Conn, limit: int, offset: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT policy_id, digest AS version, created_at FROM policies"
+        " ORDER BY created_at DESC, policy_id LIMIT %s OFFSET %s",
+        (limit, offset),
+    ).fetchall()
+    for r in rows:
+        r["created_at"] = r["created_at"].isoformat()
+    return rows
+
+
+def policy_view(conn: Conn, policy_id: str) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT policy_id, digest AS version, policy, created_at FROM policies WHERE policy_id=%s",
+        (policy_id,),
+    ).fetchone()
+    if row is None:
+        raise KeyError("policy")
+    row["created_at"] = row["created_at"].isoformat()
+    return {"schema_version": 1, **row}
+
+
 def register_policy(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
     analysis = _analysis()
     try:

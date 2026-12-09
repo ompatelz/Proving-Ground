@@ -91,6 +91,13 @@ def create_app(
         response.status_code = 201 if out["created"] else 200
         return out
 
+    @app.get("/v1/suites", dependencies=[Depends(reader)])
+    def list_suites(
+        limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)
+    ) -> dict[str, Any]:
+        with pool.connection() as conn:
+            return {"schema_version": 1, "suites": registry.list_suites(conn, limit, offset)}
+
     @app.get("/v1/suites/{suite_id}", dependencies=[Depends(reader)])
     def get_suite(suite_id: str, version: str | None = None) -> dict[str, Any]:
         with pool.connection() as conn:
@@ -105,6 +112,13 @@ def create_app(
         out = _once_more(work)
         response.status_code = 201 if out["created"] else 200
         return out
+
+    @app.get("/v1/agents", dependencies=[Depends(reader)])
+    def list_agents(
+        limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)
+    ) -> dict[str, Any]:
+        with pool.connection() as conn:
+            return {"schema_version": 1, "agents": registry.list_agents(conn, limit, offset)}
 
     @app.get("/v1/agents/{agent_id}", dependencies=[Depends(reader)])
     def get_agent(agent_id: str) -> dict[str, Any]:
@@ -170,6 +184,18 @@ def create_app(
         out = _once_more(work)
         response.status_code = 201 if out["created"] else 200
         return out
+
+    @app.get("/v1/policies", dependencies=[Depends(reader)])
+    def list_policies(
+        limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)
+    ) -> dict[str, Any]:
+        with pool.connection() as conn:
+            return {"schema_version": 1, "policies": comparisons.list_policies(conn, limit, offset)}
+
+    @app.get("/v1/policies/{policy_id}", dependencies=[Depends(reader)])
+    def get_policy(policy_id: str) -> dict[str, Any]:
+        with pool.connection() as conn:
+            return _plain(comparisons.policy_view(conn, policy_id))
 
     @app.post("/v1/comparisons", dependencies=[Depends(writer)])
     def create_comparison(response: Response, body: dict[str, Any] = JSONBody) -> dict[str, Any]:

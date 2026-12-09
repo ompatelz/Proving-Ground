@@ -125,7 +125,8 @@ def _deny(conn: Conn, cred: dict[str, Any], reason: str, model: str, request_has
 
 
 def settle(conn: Conn, res: Reservation, actual_micro: int, tin: int, tout: int) -> None:
-    """Replace the reservation by actual usage (never more than reserved: the cap is a hard bound)."""
+    """Replace the reservation by the provider-reported usage. Usage above the reservation is
+    charged in full and recorded as overspend (the ledger is truthful; it is not clamped)."""
     conn.execute("SELECT 1 FROM trial_budgets WHERE trial_id=%s FOR UPDATE", (res.trial_id,))
     # (trial lock first: same order as reserve and close_attempt, so no lock-order deadlock)
     call = conn.execute(
@@ -189,6 +190,39 @@ def release(conn: Conn, res: Reservation, detail: str) -> None:
     conn.execute(
         "UPDATE proxy_calls SET status='released', detail=%s WHERE call_id=%s",
         (detail[:200], res.call_id),
+    )
+
+
+def charge_uncertain(conn: Conn, res: Reservation, reason: str) -> None:
+    """The provider may have processed (and billed) the call but we cannot know the usage:
+    keep the worst case as spend and remember why. Never release in this situation."""
+    conn.execute("SELECT 1 FROM trial_budgets WHERE trial_id=%s FOR UPDATE", (res.trial_id,))
+    call = conn.execute(
+        "SELECT reserved_micro, reserved_tokens FROM proxy_calls WHERE call_id=%s AND status='reserved'"
+        " FOR UPDATE",
+        (res.call_id,),
+    ).fetchone()
+    if call is None:
+        return
+    conn.execute(
+        "UPDATE trial_budgets SET reserved_micro=reserved_micro-%s, reserved_tokens=reserved_tokens-%s,"
+        " spent_micro=spent_micro+%s, used_tokens=used_tokens+%s WHERE trial_id=%s",
+        (
+            call["reserved_micro"],
+            call["reserved_tokens"],
+            call["reserved_micro"],
+            call["reserved_tokens"],
+            res.trial_id,
+        ),
+    )
+    conn.execute(
+        "UPDATE runs SET reserved_micro=reserved_micro-%s, spent_micro=spent_micro+%s WHERE run_id=%s",
+        (call["reserved_micro"], call["reserved_micro"], res.run_id),
+    )
+    conn.execute(
+        "UPDATE proxy_calls SET status='charged_unsettled', actual_micro=reserved_micro, detail=%s"
+        " WHERE call_id=%s",
+        ("uncertain: " + reason[:150], res.call_id),
     )
 
 

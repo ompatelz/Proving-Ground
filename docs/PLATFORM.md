@@ -58,6 +58,27 @@ races, malformed upstream), `test_recovery` (hard-killed worker subprocess, grac
 `test_worker`, `test_api` (idempotency, reuse, comparisons/gates), `test_e2e` (API + workers +
 proxy container on an internal network, isolation probe, runaway agent). CI job `platform-runtime`.
 
+## Budget enforcement vs. billing guarantee
+
+The proxy **enforces a ledger**; it does not guarantee what a provider invoices.
+
+- Before each upstream call it reserves a worst case: prompt bytes (an upper bound on input tokens)
+  times the configured input price, plus the requested `max_tokens` (clamped to
+  `PG_MAX_REQUEST_TOKENS`) times the output price. The reservation is atomic across trial, run
+  and global caps, so concurrent calls cannot jointly exceed them.
+- Only definite non-billable failures (connect error; HTTP 400/401/403/404/413/422/429, 429 being an
+  assumption that rate-limited requests are not billed) release the reservation. Anything
+  after dispatch with an unknown billing result (timeout, lost connection, 5xx, malformed 200, proxy
+  or settlement DB failure) is **charged at the reserved maximum** with status `charged_unsettled`
+  and an `uncertain: <reason>` detail. A crash or reaped attempt is closed the same way.
+- Provider-reported usage above the reservation is charged in full and recorded as overspend.
+- The bound holds only under the declared contract: the listed models honour `max_tokens` as a hard
+  limit on all billed output (no hidden reasoning tokens) and the configured prices are the real
+  tariff. The real provider refuses to start unless models, prices, pricing table, a spend cap and
+  `PG_ASSERT_BOUNDED_COMPLETION=1` are set explicitly. Beyond that contract, or for caching or
+  batch discounts and provider-side changes, nothing is guaranteed: use provider-side limits too.
+- Verification uses mock transports and cassettes only; no real provider was called.
+
 ## Known gaps
 No task execution for imported SWE-bench-shaped tasks (pinned images/F2P-P2P binding pending);
 failure-label and flakiness endpoints not wired; artifact retention/deletion absent; static bearer
