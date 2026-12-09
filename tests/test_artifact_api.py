@@ -100,7 +100,7 @@ def test_pruned_payload_is_410_and_trial_detail_survives(pool, api):
     assert "PAYLOAD-XYZ" not in json.dumps(prev.json()["candidates"])  # metadata only
     assert _reader(api).post("/v1/artifacts/prune", json=body | {"reason": "r"}).status_code == 403
     assert api.post("/v1/artifacts/prune", json=body | {"reason": "r", "digest": "0" * 64}).status_code == 409  # fmt: skip
-    assert api.post("/v1/artifacts/prune", json=body).status_code == 422  # reason required
+    assert api.post("/v1/artifacts/prune", json=body | {"digest": prev.json()["digest"]}).status_code == 422  # reason required  # fmt: skip
     done = api.post("/v1/artifacts/prune", json=body | {"reason": "retention", "digest": prev.json()["digest"]})  # fmt: skip
     assert done.status_code == 200 and done.json()["artifacts_pruned"] == 2
     gone = api.get(f"/v1/trials/{claim['trial_id']}/artifacts/agent_log")
@@ -137,3 +137,43 @@ def test_lifecycle_endpoints_validate_and_authorize(pool, api):
         {},
     ):
         assert ro.post("/v1/artifacts/prune/preview", json=bad).status_code == 422, bad
+
+
+def _snapshot(pool):
+    with pool.connection() as c:
+        return (
+            c.execute("SELECT count(*) n FROM artifacts WHERE state='stored'").fetchone()["n"],
+            c.execute("SELECT count(*) n FROM artifact_prunes").fetchone()["n"],
+            c.execute("SELECT count(*) n FROM artifact_tombstones").fetchone()["n"],
+            al.usage(c)["total"],
+        )
+
+
+def test_prune_requires_a_valid_preview_digest_and_changes_nothing_otherwise(pool, api):
+    _run(pool, 1)
+    _finish(pool, {"agent_log": b"L", "trace": b"[]", "patch": b"{}"})
+    time.sleep(0.05)
+    body = {"cutoff": datetime.now(UTC).isoformat(), "kinds": ["agent_log", "trace"], "reason": "r"}
+    good = api.post("/v1/artifacts/prune/preview", json=body).json()["digest"]
+    before = _snapshot(pool)
+    absent = {k: v for k, v in body.items() if k != "digest"}
+    for bad in (
+        absent,
+        body | {"digest": None},
+        body | {"digest": 12},
+        body | {"digest": ["x"]},
+        body | {"digest": ""},
+        body | {"digest": good[:63]},
+        body | {"digest": good + "0"},
+        body | {"digest": good.upper()},
+        body | {"digest": "g" * 64},
+    ):
+        r = api.post("/v1/artifacts/prune", json=bad)
+        assert r.status_code == 422, (bad.get("digest", "<absent>"), r.text)
+    assert api.post("/v1/artifacts/prune", json=body | {"digest": "0" * 64}).status_code == 409
+    assert _snapshot(pool) == before  # no payload, audit row, tombstone or counter changed
+    ok = api.post("/v1/artifacts/prune", json=body | {"digest": good})
+    assert ok.status_code == 200 and ok.json()["artifacts_pruned"] == 2
+    stale = api.post("/v1/artifacts/prune", json=body | {"digest": good})  # eligible set changed
+    assert stale.status_code == 409
+    assert _snapshot(pool)[1] == 1

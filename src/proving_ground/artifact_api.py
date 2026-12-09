@@ -2,6 +2,7 @@
 ``artifact_http_response`` inside its artifact endpoint, ``register`` at the end of ``create_app``.
 Authorization comes only from the dependencies the core passes in (its verified bearer tokens)."""
 
+import re
 from datetime import datetime
 from typing import Any
 
@@ -13,6 +14,7 @@ from proving_ground import artifact_lifecycle as al
 from proving_ground.db import Conn
 
 JSONBody = Body(...)
+DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 API_ACTOR = al.Actor("api", can_write=True)  # only ever used behind the writer dependency
 
 
@@ -107,10 +109,15 @@ def register(app: FastAPI, pool: ConnectionPool[Conn], reader: Any, writer: Any)
 
     @app.post("/v1/artifacts/prune", dependencies=[Depends(writer)])
     def prune(body: dict[str, Any] = JSONBody) -> dict[str, Any]:
+        digest = body.get(
+            "digest"
+        )  # public contract: deletion must be confirmed by a preview digest
+        if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
+            raise al.LifecycleError("digest (64 lowercase hex, from /prune/preview) is required")
         policy = _policy(body)
         with pool.connection() as conn:
             reason: Any = body.get("reason")
-            res = al.execute_prune(conn, API_ACTOR, policy, reason, body.get("digest"))
+            res = al.execute_prune(conn, API_ACTOR, policy, reason, digest)
         return {
             "schema_version": 1,
             "prune_id": res.prune_id,

@@ -48,6 +48,10 @@ use database roles for that.
 
 ## Python API (`proving_ground.artifact_lifecycle`)
 
+The helper's `confirm_digest` is optional so a trusted in-process job (e.g. scheduled retention that
+owns its policy) can prune without a human preview. The public HTTP endpoint never allows that: it requires
+the preview digest (see Integration).
+
 All mutating calls take an `Actor` and run in the caller's transaction (the caller commits).
 
 ```python
@@ -56,7 +60,7 @@ get_quota_policy(conn) -> (policy_id, QuotaPolicy)
 set_quota_policy(conn, actor, QuotaPolicy(max_artifact_bytes, max_trial_bytes, max_run_bytes, max_total_bytes)) -> policy_id
 usage(conn, run_id=None, trial_id=None) -> {"total": {...}, "run": {...}, "trial": {...}}   # O(1)
 plan_prune(conn, PrunePolicy(cutoff, kinds=("agent_log","trace"), run_id=None, limit=500)) -> PrunePlan   # dry run, read-only
-execute_prune(conn, actor, policy, reason, confirm_digest=None) -> PruneResult                          # explicit
+execute_prune(conn, actor, policy, reason, confirm_digest=None) -> PruneResult   # explicit; digest optional here
 read_artifact(conn, trial_id, kind) -> ArtifactRead   # KeyError = never existed; content None + state/reason = gone
 ```
 
@@ -83,7 +87,9 @@ writes no audit row. Reads never prune, expire or rewrite anything.
 - New endpoints, authorization from the existing bearer tokens (`LifecycleError` 422, `NotAuthorized` 403,
   `PlanChanged` 409): `GET /v1/artifacts/usage?run_id=&trial_id=` (read), `PUT /v1/artifacts/quota` (write),
   `POST /v1/artifacts/prune/preview` (read, dry run) and `POST /v1/artifacts/prune` (write; body `cutoff`
-  ISO-8601 with timezone, `kinds`, `run_id`, `limit`, `allow_essential`, `reason`, optional preview `digest`).
+  ISO-8601 with timezone, `kinds`, `run_id`, `limit`, `allow_essential`, `reason`, and a **required** preview
+  `digest`: 64 lowercase hex from `/prune/preview` for the same body. Missing, null, wrong-type or malformed
+  digests are 422 before anything is touched; a stale preview (eligible set changed) is 409).
 - The worker and `leases.complete` are unchanged: the trigger enforces quotas without failing completion.
 - Do not enable migration 0010 anywhere without the `api.py`/`views.py` changes: quota drops happen
   automatically, not only on explicit prune.
