@@ -115,3 +115,49 @@ def test_cost_gate_inconclusive_with_few_successes() -> None:
     # 40 tasks but only 5 resolved per arm: cost-per-resolved bootstrap is outside validated domain
     t = {"both": 5, "neither": 35}
     assert verdict(t, cost_ratio_max=1.25, cand_cost=3.0) == "inconclusive"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"name": ""}, {"name": "   "}, {"name": 5},
+        {"quality_margin": True}, {"quality_margin": float("nan")}, {"quality_margin": "0.1"},
+        {"confidence": float("inf")}, {"confidence": True}, {"confidence": 1.0},
+        {"min_pairs": 10.0}, {"min_pairs": True}, {"min_pairs": 0},
+        {"max_excluded_fraction": float("nan")}, {"max_excluded_fraction": 1.5},
+        {"max_undefined_resample_fraction": -0.1}, {"max_undefined_resample_fraction": 1.5},
+        {"max_undefined_resample_fraction": float("nan")},
+        {"max_undefined_resample_fraction": True},
+        {"cost_ratio_max": float("inf")}, {"cost_ratio_max": float("nan")},
+        {"cost_ratio_max": True}, {"cost_ratio_max": 0},
+        {"schema": "pg-gate-policy/2"},
+    ],
+)  # fmt: skip
+def test_policy_rejects_invalid_values(bad: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        policy(**bad)
+
+
+def test_policy_from_dict_is_strict() -> None:
+    d = policy().to_dict()
+    assert GatePolicy.from_dict({k: v for k, v in d.items() if k != "cost_ratio_max"}) == policy()
+    for bad in (
+        {**d, "extra": 1}, {k: v for k, v in d.items() if k != "name"},
+        {**d, "min_pairs": 10.0}, {**d, "name": " "}, {**d, "schema": "x"}, [],
+    ):  # fmt: skip
+        with pytest.raises(ValueError):
+            GatePolicy.from_dict(bad)  # type: ignore[arg-type]
+
+
+def test_unvalidated_confidence_gives_inconclusive_but_descriptive_comparison_works() -> None:
+    b, c = arms({"both": 40})
+    out = check_gate(b, c, policy(confidence=0.95), bootstrap_resamples=200)
+    g, cmp = out["gate"], out["comparison"]
+    assert g["verdict"] == "inconclusive" and "unvalidated_confidence" in " ".join(g["reasons"])
+    assert cmp["estimate"]["ci"] is not None  # descriptive output still available
+    assert cmp["design_support"]["validated_confidence_levels"] == [0.9]
+    assert cmp["design_support"]["version"] == "design-validity/2"
+    # the same data at the validated level still passes, and cost gating also needs the level
+    assert verdict({"both": 40}) == "pass"
+    g = check_gate(b, c, policy(confidence=0.99, cost_ratio_max=1.25), bootstrap_resamples=200)
+    assert g["comparison"]["cost"]["validation"]["supported"] is False

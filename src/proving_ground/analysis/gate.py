@@ -1,8 +1,9 @@
 """Versioned pass/fail/inconclusive gate policy over a paired comparison."""
 
+import math
 import random
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from typing import Any
 
 from proving_ground.analysis.compare import ANALYSIS_VERSION, COMPARISON_SCHEMA, compare
@@ -36,12 +37,28 @@ class GatePolicy:
     schema: str = POLICY_SCHEMA
 
     def __post_init__(self) -> None:
+        if self.schema != POLICY_SCHEMA:
+            raise ValueError(f"unsupported policy schema {self.schema!r}")
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("name must be a non-blank string")
         if self.quality_mode not in ("noninferiority", "superiority"):
             raise ValueError("quality_mode must be 'noninferiority' or 'superiority'")
+        for field, v in (("quality_margin", self.quality_margin), ("confidence", self.confidence),
+                         ("max_excluded_fraction", self.max_excluded_fraction),
+                         ("max_undefined_resample_fraction", self.max_undefined_resample_fraction),
+                         ("cost_ratio_max", self.cost_ratio_max)):  # fmt: skip
+            if v is None and field == "cost_ratio_max":
+                continue
+            if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v):
+                raise ValueError(f"{field} must be a finite number (not bool/NaN/inf)")
+        if isinstance(self.min_pairs, bool) or not isinstance(self.min_pairs, int):
+            raise ValueError("min_pairs must be an integer")
         if not 0 <= self.quality_margin < 1 or not 0 < self.confidence < 1:
             raise ValueError("quality_margin in [0,1) and confidence in (0,1) required")
         if self.min_pairs < 1 or not 0 <= self.max_excluded_fraction <= 1:
             raise ValueError("min_pairs >= 1 and max_excluded_fraction in [0,1] required")
+        if not 0 <= self.max_undefined_resample_fraction <= 1:
+            raise ValueError("max_undefined_resample_fraction must be in [0,1]")
         if self.cost_ratio_max is not None and self.cost_ratio_max <= 0:
             raise ValueError("cost_ratio_max must be positive")
 
@@ -50,8 +67,17 @@ class GatePolicy:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "GatePolicy":
+        """Strict: exact schema, no unknown or missing keys (optional ones may be omitted)."""
+        if not isinstance(data, Mapping):
+            raise ValueError("policy must be an object")
         if data.get("schema") != POLICY_SCHEMA:
             raise ValueError(f"unsupported policy schema {data.get('schema')!r}")
+        known = {f.name for f in fields(cls)}
+        optional = {"cost_ratio_max", "max_undefined_resample_fraction"}
+        if unknown := sorted(set(data) - known):
+            raise ValueError(f"unknown policy fields: {unknown}")
+        if missing := sorted(known - optional - set(data)):
+            raise ValueError(f"missing policy fields: {missing}")
         return cls(**data)
 
     @property

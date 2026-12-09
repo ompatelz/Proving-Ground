@@ -110,6 +110,10 @@ All thresholds are explicit constructor arguments with no universal defaults:
 `quality_mode` (`noninferiority` | `superiority`), `quality_margin`, `confidence`, `min_pairs`
 (tasks), `max_excluded_fraction`, optional `cost_ratio_max`,
 `max_undefined_resample_fraction` (0.05). Policy digest = SHA-256 of canonical JSON.
+Construction and `GatePolicy.from_dict` are strict: schema must equal `pg-gate-policy/1`; `name`
+non-blank; numeric fields finite and non-bool (`min_pairs` an integer); `quality_margin` in [0,1),
+`confidence` in (0,1), `max_excluded_fraction` and `max_undefined_resample_fraction` in [0,1],
+`cost_ratio_max` positive; `from_dict` also rejects unknown or missing fields.
 
 * threshold = -margin (non-inferiority) or +margin (superiority) on candidate - base pass rate.
 * Quality: whole CI above threshold -> pass; whole CI below -> fail; else inconclusive.
@@ -121,6 +125,11 @@ All thresholds are explicit constructor arguments with no universal defaults:
   tasks (single seed) or 40 tasks (repeated seeds), fewer than 2 tasks, or zero-variance
   per-task differences. The cost criterion is additionally inconclusive unless
   `cost.validation.supported` (>= 40 tasks and >= 20 resolved trials per arm, complete cost data).
+  **Confidence level:** all simulations were run at 90% two-sided, so `design_support` (and
+  `cost.validation`) list `validated_confidence_levels: [0.9]` (`version: design-validity/2`);
+  a gate at any other `confidence` is inconclusive with reason `unvalidated_confidence`.
+  `compare` and the descriptive intervals remain available at any level. Supporting another level
+  requires rerunning `validation` at it and extending `VALIDATED_CONFIDENCE_LEVELS`.
   These floors are where every tested scenario reached its validated coverage (below); they are
   not universal and should be revisited if the model of the task distribution changes.
 * Overall: any fail -> fail; all gated criteria pass -> pass; else inconclusive.

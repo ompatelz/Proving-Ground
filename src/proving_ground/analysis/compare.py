@@ -191,7 +191,7 @@ def compare_paired(
             if v is None and n_cost
         },
     }
-    cost["validation"] = cost_support(cost, len(tasks), (n_base, n_cand))
+    cost["validation"] = cost_support(cost, len(tasks), (n_base, n_cand), confidence)
     design = {
         "n_tasks": len(tasks),
         "n_pairs": n_pairs,
