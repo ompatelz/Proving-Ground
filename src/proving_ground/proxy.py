@@ -68,6 +68,25 @@ def load_config_from_env() -> ProxyConfig:
                 "real provider needs PG_PROVIDER_BASE_URL, PG_PROVIDER_API_KEY and an explicit "
                 "PG_REAL_SPEND_CAP_MICRO_USD > 0"
             )
+        missing = [
+            k
+            for k in (
+                "PG_PROVIDER_MODELS",
+                "PG_PRICE_IN_USD_PER_MTOK",
+                "PG_PRICE_OUT_USD_PER_MTOK",
+                "PG_PRICING_TABLE",
+            )
+            if not env.get(k)
+        ]
+        if missing or env.get("PG_ASSERT_BOUNDED_COMPLETION") != "1":
+            raise SystemExit(
+                "real provider needs explicit "
+                + ", ".join(missing or ["-"])
+                + " and PG_ASSERT_BOUNDED_COMPLETION=1: the operator attests that the listed "
+                "models honour max_tokens as a hard bound on all billed output (no hidden "
+                "reasoning tokens) and that the prices are the current per-token tariff. "
+                "Spend is only bounded under that contract."
+            )
         cfg.global_cap_micro = cap
     else:
         raise SystemExit(f"unknown provider {cfg.provider}")
@@ -79,7 +98,14 @@ def _cost(cfg: ProxyConfig, tin: int, tout: int) -> int:
 
 
 class UpstreamError(Exception):
-    """The provider failed or sent an unusable response (HTTP 502 to the agent)."""
+    """The provider failed or sent an unusable response (HTTP 502 to the agent).
+
+    ``billed_unknown`` is True when the provider may have processed the request (timeouts, lost
+    connections, 5xx, malformed replies): the reservation is then charged, not released."""
+
+    def __init__(self, reason: str, billed_unknown: bool) -> None:
+        super().__init__(reason)
+        self.reason, self.billed_unknown = reason, billed_unknown
 
 
 def _upstream(
@@ -102,17 +128,24 @@ def _upstream(
                 headers={"Authorization": f"Bearer {cfg.api_key}"},
                 json={"model": model, "messages": messages, "max_tokens": max_tokens},
             )
+    except httpx.ConnectError as exc:  # nothing was sent: definitely not billed
+        raise UpstreamError("ConnectError", billed_unknown=False) from exc
+    except httpx.HTTPError as exc:  # timeout / connection lost mid-flight: may be billed
+        raise UpstreamError(type(exc).__name__, billed_unknown=True) from exc
+    if 400 <= resp.status_code < 500:  # provider refused the request outright: not billed
+        raise UpstreamError(f"HTTP {resp.status_code}", billed_unknown=False)
+    try:
         resp.raise_for_status()
         data = resp.json()
         choices, usage = data["choices"], data["usage"]
         text = choices[0]["message"]["content"]
         tin, tout = usage["prompt_tokens"], usage["completion_tokens"]
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
-        raise UpstreamError(type(exc).__name__) from exc
+        raise UpstreamError(type(exc).__name__, billed_unknown=True) from exc
     if not (
         isinstance(text, str) and type(tin) is int and type(tout) is int and tin >= 0 and tout >= 0
     ):
-        raise UpstreamError("malformed provider response")
+        raise UpstreamError("malformed provider response", billed_unknown=True)
     return text, tin, tout
 
 
@@ -192,23 +225,30 @@ def create_proxy_app(pool: ConnectionPool[Conn], cfg: ProxyConfig) -> FastAPI:
                 {"error": {"type": "budget_exceeded", "reason": reservation.reason}},
                 status_code=402,
             )
-        settled = False
+        settled, uncertain, unsettled_reason = False, False, ""
         try:
             text, tin, tout = _upstream(cfg, model, messages, max_tokens)
             with pool.connection() as conn:
                 budget.settle(conn, reservation, _cost(cfg, tin, tout), tin, tout)
             settled = True
         except LookupError:
+            unsettled_reason = "cassette miss"  # replay never reached a provider: release
             return JSONResponse({"error": {"type": "cassette_miss"}}, status_code=404)
-        except UpstreamError:
+        except UpstreamError as exc:
+            unsettled_reason = ("uncertain " if exc.billed_unknown else "") + exc.reason
+            uncertain = exc.billed_unknown
             return JSONResponse({"error": {"type": "upstream_error"}}, status_code=502)
-        except Exception:  # noqa: BLE001 - whatever failed, the reservation is released in finally
+        except Exception as exc:  # noqa: BLE001 - unknown failure: assume the worst, charge
+            unsettled_reason, uncertain = f"proxy {type(exc).__name__}", True
             return JSONResponse({"error": {"type": "proxy_error"}}, status_code=500)
         finally:
             if not settled:
                 try:
                     with pool.connection() as conn:
-                        budget.release(conn, reservation, "unsettled call released")
+                        if uncertain:
+                            budget.charge_uncertain(conn, reservation, unsettled_reason)
+                        else:
+                            budget.release(conn, reservation, unsettled_reason)
                 except Exception:  # noqa: BLE001 - if even this fails, close_attempt charges it in full
                     pass
         return JSONResponse(

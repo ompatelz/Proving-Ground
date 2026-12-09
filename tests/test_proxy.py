@@ -210,52 +210,104 @@ def test_close_racing_reserve_never_strands_a_reservation(pool):
         [1, 2, 3],
     ],
 )
-def test_malformed_provider_response_releases_the_reservation(pool, payload):
-    claim, token = _running_trial(pool)
-    cfg = ProxyConfig(
+def _real_cfg(transport):
+    return ProxyConfig(
         provider="openai_compatible",
         base_url="http://u.test/v1",
         api_key="k" * 12,
         global_cap_micro=10**9,
-        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=payload)),
+        transport=transport,
     )
-    with run_server(create_proxy_app(pool, cfg)) as url:
-        r = _post(url, token)
-    assert r.status_code == 502 and r.json()["error"]["type"] == "upstream_error"
+
+
+def _call_statuses(pool):
+    with pool.connection() as c:
+        return [
+            (x["status"], x["detail"]) for x in c.execute("SELECT status, detail FROM proxy_calls")
+        ]
+
+
+def test_ambiguous_provider_outcomes_are_charged_at_the_reserved_maximum(pool, monkeypatch):
+    """Billed-but-unknown usage must never be forgotten: repeated timeouts cannot exceed the caps."""
+    ok = {"usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+    cases = [
+        httpx.Response(200, json={**ok, "choices": []}),
+        httpx.Response(200, json={"choices": [{"message": {"content": "x"}}], "usage": None}),
+        httpx.Response(200, content=b"<html>not json"),
+        httpx.Response(500, json={}),
+        [1, 2, 3],
+    ]
+    claim, token = _running_trial(pool, budgets={"per_trial_usd": 1, "per_run_usd": 1})
+    for case in cases:
+        resp = case if isinstance(case, httpx.Response) else httpx.Response(200, json=case)
+        cfg = _real_cfg(httpx.MockTransport(lambda r, resp=resp: resp))
+        with run_server(create_proxy_app(pool, cfg)) as u2:
+            assert _post(u2, token).status_code == 502
+
+    def timeout(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    with run_server(create_proxy_app(pool, _real_cfg(httpx.MockTransport(timeout)))) as u3:
+        assert _post(u3, token).status_code == 502
+    led = _ledger(pool, claim["trial_id"])
+    calls = _call_statuses(pool)
+    assert len(calls) == len(cases) + 1 and all(
+        s == "charged_unsettled" and d.startswith("uncertain") for s, d in calls
+    )
+    assert led["reserved_micro"] == 0 and led["spent_micro"] > 0  # worst case kept as spend
+    with pool.connection() as c:
+        run = c.execute("SELECT reserved_micro, spent_micro FROM runs").fetchone()
+    assert run["spent_micro"] == led["spent_micro"] and run["reserved_micro"] == 0
+
+
+def test_repeated_timeouts_cannot_spend_past_the_cap(pool):
+    claim, token = _running_trial(
+        pool, budgets={"per_trial_usd": 0.001, "per_run_usd": 5}
+    )  # 1000 micro-USD
+
+    def timeout(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    with run_server(create_proxy_app(pool, _real_cfg(httpx.MockTransport(timeout)))) as url:
+        codes = [_post(url, token).status_code for _ in range(8)]
+    assert codes.count(502) <= 2 and 402 in codes  # each timeout consumed its full reservation
+    assert _ledger(pool, claim["trial_id"])["spent_micro"] <= 1000
+
+
+def test_definite_pre_dispatch_failures_release_the_reservation(pool):
+    claim, token = _running_trial(pool)
+
+    def refuse(request):
+        raise httpx.ConnectError("no route", request=request)
+
+    for transport in (
+        httpx.MockTransport(refuse),
+        httpx.MockTransport(lambda r: httpx.Response(429, json={})),
+    ):
+        with run_server(create_proxy_app(pool, _real_cfg(transport))) as url:
+            assert _post(url, token).status_code == 502
     led = _ledger(pool, claim["trial_id"])
     assert (led["reserved_micro"], led["spent_micro"]) == (0, 0)
-    with pool.connection() as c:
-        assert [x["status"] for x in c.execute("SELECT status FROM proxy_calls")] == ["released"]
-        assert c.execute("SELECT reserved_micro n FROM runs").fetchone()["n"] == 0
+    assert [s for s, _ in _call_statuses(pool)] == ["released", "released"]
 
 
-def test_provider_json_not_parseable_and_proxy_bugs_also_release(pool, monkeypatch):
+def test_proxy_bug_after_dispatch_is_charged_not_forgotten(pool, monkeypatch):
     claim, token = _running_trial(pool)
-    cfg = ProxyConfig(
-        provider="openai_compatible",
-        base_url="http://u.test/v1",
-        api_key="k" * 12,
-        global_cap_micro=10**9,
-        transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b"<html>not json")),
+    good = {
+        "choices": [{"message": {"content": "x"}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+    monkeypatch.setattr(
+        budget, "settle", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down"))
     )
-    with run_server(create_proxy_app(pool, cfg)) as url:
-        assert _post(url, token).status_code == 502
-        monkeypatch.setattr(
-            budget, "settle", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down"))
+    with run_server(
+        create_proxy_app(
+            pool, _real_cfg(httpx.MockTransport(lambda r: httpx.Response(200, json=good)))
         )
-        cfg.transport = httpx.MockTransport(
-            lambda r: httpx.Response(
-                200,
-                json={
-                    "choices": [{"message": {"content": "x"}}],
-                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
-                },
-            )
-        )
-        assert (
-            _post(url, token).status_code == 500
-        )  # unexpected failure: still no leaked reservation
-    assert _ledger(pool, claim["trial_id"])["reserved_micro"] == 0
+    ) as url:
+        assert _post(url, token).status_code == 500
+    led = _ledger(pool, claim["trial_id"])
+    assert led["reserved_micro"] == 0 and led["spent_micro"] > 0
 
 
 def test_actual_overspend_is_recorded_not_clamped(pool):
@@ -352,6 +404,21 @@ def test_real_provider_key_stays_in_proxy_and_cap_is_mandatory(pool, monkeypatch
     monkeypatch.setenv("PG_PROVIDER", "openai_compatible")
     with pytest.raises(SystemExit):
         load_config_from_env()
+    # a cap, key and URL are still not enough: models, prices and the bounded-completion attestation
+    monkeypatch.setenv("PG_PROVIDER_BASE_URL", "http://u.test/v1")
+    monkeypatch.setenv("PG_PROVIDER_API_KEY", "k" * 12)
+    monkeypatch.setenv("PG_REAL_SPEND_CAP_MICRO_USD", "1000")
+    with pytest.raises(SystemExit, match="PG_ASSERT_BOUNDED_COMPLETION"):
+        load_config_from_env()
+    for k, v in {
+        "PG_PROVIDER_MODELS": "m1",
+        "PG_PRICE_IN_USD_PER_MTOK": "1",
+        "PG_PRICE_OUT_USD_PER_MTOK": "2",
+        "PG_PRICING_TABLE": "t-2026-12",
+        "PG_ASSERT_BOUNDED_COMPLETION": "1",
+    }.items():
+        monkeypatch.setenv(k, v)
+    assert load_config_from_env().global_cap_micro == 1000
 
 
 def test_global_cap_applies_across_runs(pool):

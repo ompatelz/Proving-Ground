@@ -88,3 +88,5 @@ It is the measurement layer in the proposed portfolio story: **Anvil builds/runs
 - **Add pull-request gating last:** only after the suite, scorer, statistics, budget accounting, and failure modes are validated.
 
 Read [the roadmap](docs/ROADMAP.md) for later milestones and [the status](docs/PROJECT_STATUS.md) for verified work.
+
+> Budgets are enforced by an internal ledger with conservative accounting; this is not a billing guarantee. See `docs/PLATFORM.md` (Budget enforcement vs. billing guarantee).
