@@ -189,19 +189,17 @@ def test_06_cancel(tmp_path, state):
     assert code == 0 and res["status"] in ("cancelled", "running", "completed", "queued")
 
 
-def test_07_list_routes_report_backend_gap_cleanly(state):
-    """suites/agents/policies list and policies read need backend routes; until they exist the CLI
-    must say so (exit 6), and once they exist it must work (exit 0)."""
-    for argv in (
-        ["suites", "list"],
-        ["agents", "list"],
-        ["policies", "list"],
-        ["policies", "read", state["policy"]],
-    ):
-        code, out, err = cli(*argv)
-        assert code in (0, 6), (argv, code, err)
-        if code == 6:
-            assert err["error"] == "backend_route_missing"
+def test_07_list_and_read_routes(state):
+    """The list/read routes added with the platform runtime (suites, agents, policies)."""
+    code, out, _ = cli("suites", "list")
+    assert code == 0 and state["suite"] in json.dumps(out)
+    code, out, _ = cli("agents", "list", "--limit", "200")
+    assert code == 0 and state["mock-gold"] in json.dumps(out)
+    code, out, _ = cli("policies", "list")
+    assert code == 0 and state["policy"] in json.dumps(out)
+    code, out, _ = cli("policies", "read", state["policy"])
+    assert code == 0 and state["policy"] in json.dumps(out)
+    assert cli("policies", "read", "no-such-policy")[0] == 5
 
 
 def test_08_refuses_non_loopback_http():
