@@ -14,7 +14,7 @@ from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from psycopg_pool import ConnectionPool
 
-from proving_ground import comparisons, leases, registry, views
+from proving_ground import artifact_api, comparisons, leases, registry, views
 from proving_ground.db import Conn, make_pool
 
 JSONBody = Body(...)
@@ -232,23 +232,7 @@ def create_app(
         if not re.fullmatch(r"[a-z_]{1,32}", kind):
             raise KeyError("artifact")
         with pool.connection() as conn:
-            row = conn.execute(
-                "SELECT content, sha256 FROM artifacts WHERE trial_id=%s AND kind=%s"
-                " ORDER BY attempt_no DESC LIMIT 1",
-                (trial_id, kind),
-            ).fetchone()
-        if row is None:
-            raise KeyError("artifact")
-        # Served as an attachment with a fixed type: agent-produced bytes are never rendered.
-        return Response(
-            bytes(row["content"]),
-            media_type="application/octet-stream",
-            headers={
-                "X-Content-SHA256": row["sha256"],
-                "Content-Disposition": f'attachment; filename="{kind}"',
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
+            return artifact_api.artifact_http_response(conn, trial_id, kind)
 
     @app.get("/v1/runs/{run_id}/events", dependencies=[Depends(reader)])
     def events(
@@ -285,6 +269,7 @@ def create_app(
 
         return StreamingResponse(stream(), media_type="text/event-stream")
 
+    artifact_api.register(app, pool, reader, writer)
     return app
 
 
