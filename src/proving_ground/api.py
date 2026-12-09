@@ -14,7 +14,7 @@ from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from psycopg_pool import ConnectionPool
 
-from proving_ground import artifact_api, comparisons, leases, registry, views
+from proving_ground import artifact_api, binding, comparisons, leases, registry, views
 from proving_ground.db import Conn, make_pool
 
 JSONBody = Body(...)
@@ -98,6 +98,35 @@ def create_app(
         with pool.connection() as conn:
             return {"schema_version": 1, "suites": registry.list_suites(conn, limit, offset)}
 
+    @app.post("/v1/suites/bind", dependencies=[Depends(writer)])
+    def bind_suite(
+        response: Response,
+        body: dict[str, Any] = JSONBody,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        who = _who(authorization)
+
+        def work() -> dict[str, Any]:
+            with pool.connection() as conn:
+                return binding.bind_suite(conn, body, who)
+
+        out = _once_more(work)
+        response.status_code = 201 if out["created"] else 200
+        return _plain(out)
+
+    @app.get("/v1/bound-suites/{suite_id}", dependencies=[Depends(reader)])
+    def get_bound_suite(suite_id: str, version: str | None = None) -> dict[str, Any]:
+        with pool.connection() as conn:
+            return _plain(binding.bound_view(conn, suite_id, version))
+
+    @app.post("/v1/suites/controls", dependencies=[Depends(writer)])
+    def suite_controls(
+        body: dict[str, Any] = JSONBody, authorization: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        who = _who(authorization)
+        with pool.connection() as conn:
+            return binding.record_controls(conn, body, who)
+
     @app.get("/v1/suites/{suite_id}", dependencies=[Depends(reader)])
     def get_suite(suite_id: str, version: str | None = None) -> dict[str, Any]:
         with pool.connection() as conn:
@@ -169,6 +198,12 @@ def create_app(
     def results(run_id: str) -> dict[str, Any]:
         with pool.connection() as conn:
             return views.results_export(conn, run_id)
+
+    @app.get("/v1/runs/{run_id}/flakiness", dependencies=[Depends(reader)])
+    def flakiness(run_id: str, confidence: float = Query(0.95, gt=0, lt=1)) -> dict[str, Any]:
+        with pool.connection() as conn:
+            registry.run_view(conn, run_id)  # 404 for unknown runs
+            return _plain(comparisons.flakiness_view(conn, run_id, confidence))
 
     @app.get("/v1/trials/{trial_id}", dependencies=[Depends(reader)])
     def get_trial(trial_id: str) -> dict[str, Any]:
