@@ -1,4 +1,4 @@
-import { maskSecrets, pct, pts, usd, consistency, verdictInfo, checkVersion, paretoPoints, isActive } from "./lib.js";
+import { maskSecrets, pct, pts, usd, consistency, verdictInfo, checkVersion, paretoPoints, isActive, mdeSummary, designWarning } from "./lib.js";
 
 const main = document.getElementById("main");
 const banner = document.getElementById("banner");
@@ -43,10 +43,13 @@ function fail(e) {
   show(stateBox(e.notFound ? "empty" : "error", e.notFound ? "Not found" : "Something went wrong",
     e.message + (cfg.fixtures ? "" : " To preview the layout with labeled sample data, open this page with ?fixtures=1.")));
 }
-function setBanner(obj) {
-  banner.className = cfg.fixtures || obj?.synthetic ? "synthetic" : "";
-  banner.textContent = cfg.fixtures || obj?.synthetic
-    ? "Sample data. These numbers are generated for layout testing and are not evaluation results." : "";
+function setBanner(obj, partial = false) {
+  const on = cfg.fixtures || obj?.synthetic;
+  banner.className = on ? "synthetic" : "";
+  banner.textContent = !on ? "" : partial
+    ? "Some runs are synthetic harness runs. They check the platform and say nothing about agent ability."
+    : cfg.fixtures ? "Sample data. These numbers are generated for layout testing and are not evaluation results."
+    : "Synthetic harness data. It checks the platform and says nothing about agent ability.";
 }
 
 const link = (href, text) => h("a", { href }, text);
@@ -70,7 +73,7 @@ function paretoChart(runs) {
   const { points, skipped } = paretoPoints(runs);
   if (!points.length) return stateBox("empty", "No cost-quality plot yet", "A run needs at least one resolved task to appear here.");
   const W = 640, H = 320, m = { l: 56, r: 20, t: 16, b: 44 };
-  const xmax = Math.max(...points.map((r) => r.summary.cost_per_resolved_usd)) * 1.15;
+  const xmax = Math.max(...points.map((r) => r.summary.cost_per_resolved_usd)) * 1.15 || 1;
   const X = (v) => m.l + (v / xmax) * (W - m.l - m.r);
   const Y = (v) => H - m.b - v * (H - m.t - m.b);
   const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", class: "plot",
@@ -88,20 +91,21 @@ function paretoChart(runs) {
       svg("circle", { cx: x, cy: Y(s.rate), r: 5, class: r.status === "completed" ? "dot" : "dot live" }),
       svg("text", { x: x + 8, y: Y(s.rate) - 8, class: "tick" }, r.label));
   }
-  return h("figure", {}, g, skipped.length && h("figcaption", {}, `Not plotted (no resolved task): ${skipped.map((r) => r.label).join(", ")}.`));
+  const free = points.every((r) => r.summary.cost_per_resolved_usd === 0);
+  return h("figure", {}, g, free && h("figcaption", {}, "No spend was recorded for these runs (for example replayed or mock agents), so they sit at zero cost."), skipped.length && h("figcaption", {}, `Not plotted (no resolved task): ${skipped.map((r) => r.label).join(", ")}.`));
 }
 
 async function viewRuns() {
   loading();
   const data = await api("/v1/runs");
-  setBanner(data);
+  setBanner({ synthetic: data.synthetic || data.runs.some((r) => r.synthetic) }, !data.synthetic && data.runs.some((r) => r.synthetic));
   const runs = [...data.runs].sort((a, b) => (b.summary?.rate ?? -1) - (a.summary?.rate ?? -1));
   if (!runs.length) return show(h("h1", {}, "Runs"), stateBox("empty", "No runs yet", "Start a run from the command line or API, then reload."));
   const rows = runs.map((r) => h("tr", {},
-    h("th", { scope: "row" }, link(`#/run/${enc(r.run_id)}`, r.label)),
+    h("th", { scope: "row" }, link(`#/run/${enc(r.run_id)}`, r.label), r.synthetic && h("br"), r.synthetic && h("small", {}, "synthetic harness run")),
     h("td", {}, statusPill(r.status), " ", isActive(r) ? progress(r.progress) : ""),
     h("td", {}, `${r.agent.name} ${r.agent.version}`, h("br"), h("small", {}, r.agent.model)),
-    h("td", {}, `${r.suite.suite_id} v${r.suite.version}`, h("br"), h("small", {}, `${r.suite.task_count} tasks, ${r.seeds.length} seeds`)),
+    h("td", {}, `${r.suite.suite_id} ${r.suite.version}`, h("br"), h("small", {}, `${r.suite.task_count} tasks, ${r.seeds.length} seeds`)),
     h("td", { class: "n" }, rateCell(r.summary), isActive(r) && h("br"), isActive(r) && h("small", {}, "partial")),
     h("td", { class: "n" }, usd(r.summary?.cost_per_resolved_usd)),
     h("td", { class: "n" }, num(r.summary?.infra_failures))));
@@ -151,7 +155,7 @@ async function viewRun(id) {
     h("td", { class: "seeds" }, (trialsByTask.get(c.task_id) ?? []).map(seedCell))));
   const unsolved = cons.filter((c) => c.label === "never solved").length, mixed = cons.filter((c) => c.label === "sometimes solved").length;
   show(h("p", { class: "crumb" }, link("#/", "Runs")), h("h1", {}, run.label, " ", statusPill(run.status)),
-    h("p", { class: "lede" }, `${run.agent.name} ${run.agent.version} (${run.agent.model}) on ${run.suite.suite_id} v${run.suite.version}. Analysis ${run.analysis_version}.`),
+    h("p", { class: "lede" }, `${run.agent.name} ${run.agent.version} (${run.agent.model}) on ${run.suite.suite_id} ${run.suite.version}. Analysis ${run.analysis_version}.`),
     isActive(run) && h("p", {}, progress(run.progress)),
     h("dl", { class: "facts" }, facts.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v)))),
     h("h2", {}, "Suite provenance"),
@@ -206,15 +210,16 @@ function intervalGraphic(c) {
   const lim = Math.max(Math.abs(e.low), Math.abs(e.high), mde, 0.05) * 1.2;
   const W = 640, H = 120, X = (v) => 20 + ((v + lim) / (2 * lim)) * (W - 40);
   const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", class: "plot",
-    "aria-label": `Change in pass probability: estimate ${pts(e.diff)}, ${e.level * 100}% interval ${pts(e.low)} to ${pts(e.high)}. Smallest effect this suite can reliably detect: about ${pts(mde, 0).replace("+", "")}.` });
-  g.append(svg("rect", { x: X(-mde), y: 30, width: X(mde) - X(-mde), height: 40, class: "mde" }),
+    "aria-label": `Change in pass probability: estimate ${pts(e.diff)}, ${e.level * 100}% interval ${pts(e.low)} to ${pts(e.high)}. ${c.mde?.value == null ? "No minimum detectable effect is available." : `Smallest effect this suite can reliably detect: about ${pts(mde, 0).replace("+", "")}.`}` });
+  if (mde > 0) g.append(svg("rect", { x: X(-mde), y: 30, width: X(mde) - X(-mde), height: 40, class: "mde" }),
+    svg("text", { x: X(-mde) + 4, y: 26, class: "tick" }, "within the noise band"));
+  g.append(
     svg("line", { x1: X(0), x2: X(0), y1: 20, y2: 80, class: "zero" }),
     svg("line", { x1: X(e.low), x2: X(e.high), y1: 50, y2: 50, class: "ci" }),
     svg("line", { x1: X(e.low), x2: X(e.low), y1: 40, y2: 60, class: "ci" }),
     svg("line", { x1: X(e.high), x2: X(e.high), y1: 40, y2: 60, class: "ci" }),
     svg("circle", { cx: X(e.diff), cy: 50, r: 6, class: "dot" }),
     svg("text", { x: X(0), y: 98, class: "tick", "text-anchor": "middle" }, "no change"),
-    svg("text", { x: X(-mde) + 4, y: 26, class: "tick" }, "within the noise band"),
     svg("text", { x: 20, y: 112, class: "tick" }, "candidate worse"),
     svg("text", { x: W - 20, y: 112, class: "tick", "text-anchor": "end" }, "candidate better"));
   return g;
@@ -222,7 +227,7 @@ function intervalGraphic(c) {
 
 function comparisonView(c) {
   const v = verdictInfo(c.gate?.verdict), e = c.estimate, T = c.table;
-  const small = c.mde && Math.abs(e.diff) < c.mde.value;
+  const ci = e && Number.isFinite(e.low) && Number.isFinite(e.high), mde = mdeSummary(c.mde, e?.diff), warn = designWarning(c.design_support);
   const flipRows = (c.flips ?? []).map((f) => h("tr", {},
     h("th", { scope: "row" }, f.task_id),
     h("td", {}, f.direction === "fixed" ? "Fixed by candidate" : "Broken by candidate"),
@@ -236,13 +241,11 @@ function comparisonView(c) {
       h("ul", {}, (c.gate?.reasons ?? []).map((r) => h("li", {}, maskSecrets(r)))),
       h("p", { class: "meta" }, `Policy ${c.gate?.policy_id} v${c.gate?.policy_version}. Thresholds: ${JSON.stringify(c.gate?.thresholds ?? {})}`)),
     h("h2", {}, "Change in pass probability"),
-    h("p", { class: "big" }, `${pts(e.diff)} (${e.level * 100}% interval ${pts(e.low)} to ${pts(e.high)})`),
-    intervalGraphic(c),
-    c.mde && h("p", {}, `With ${c.mde.n} tasks, this suite can reliably detect a difference of about ${pts(c.mde.value, 0).replace("+", "")} `
-      + `(${c.mde.power * 100}% power, ${c.mde.alpha * 100}% error rate, baseline ${pct(c.mde.baseline_rate, 0)}). `
-      + (small ? "The observed change is smaller than that, so treat it as indistinguishable from noise. " : "")
-      + `Assumptions: ${c.mde.assumptions}`),
-    h("p", { class: "meta" }, `Method: ${c.method.name} (${c.method.version}). Exact test p-value ${c.p_value}. Matched set ${c.matched_set_hash.slice(0, 12)}, ${c.n_pairs} task and seed pairs.`),
+    h("p", { class: "big" }, `${pts(e?.diff)}${ci ? ` (${e.level * 100}% interval ${pts(e.low)} to ${pts(e.high)})` : ""}`),
+    ci ? intervalGraphic(c) : stateBox("empty", "No interval available", "The service could not estimate an interval for this comparison."),
+    warn && h("div", { class: "state error", role: "note" }, h("strong", {}, "Low statistical support"), h("p", {}, maskSecrets(warn))),
+    h("p", {}, maskSecrets(mde.text)),
+    h("p", { class: "meta" }, `Method: ${c.method.name} (${c.method.version}).${c.p_value == null ? "" : ` Exact test p-value ${c.p_value}.`} Matched set ${c.matched_set_hash.slice(0, 12)}, ${c.n_pairs} task and seed pairs.`),
     h("h2", {}, "Paired outcomes"),
     table(`Each cell counts task and seed pairs. Rows: base. Columns: candidate.`, th("", "Candidate solved", "Candidate not solved"),
       [h("tr", {}, h("th", { scope: "row" }, "Base solved"), h("td", { class: "n" }, T.both), h("td", { class: "n broke" }, T.only_base)),

@@ -54,3 +54,25 @@ export function paretoPoints(runs) {
 }
 
 export const isActive = (run) => run.status === "queued" || run.status === "running";
+
+const plain = (v) => (v == null ? "not stated" : typeof v === "object" ? JSON.stringify(v) : String(v));
+
+// MDE sentence that never invents a number: the service may report it as unavailable.
+export function mdeSummary(mde, diff) {
+  if (!mde || mde.value == null)
+    return { available: false, text: `Minimum detectable effect is not available${mde?.reason ? ` (${mde.reason})` : ""}. Do not treat a small difference as meaningful.` };
+  const small = diff != null && Math.abs(diff) < mde.value;
+  return {
+    available: true,
+    text: `With ${plain(mde.n)} tasks, this suite can reliably detect a difference of about ${(mde.value * 100).toFixed(0)} points `
+      + `(${mde.power == null ? "?" : mde.power * 100}% power, ${mde.alpha == null ? "?" : mde.alpha * 100}% error rate, baseline ${pct(mde.baseline_rate, 0)}). `
+      + (small ? "The observed change is smaller than that, so treat it as indistinguishable from noise. " : "")
+      + `Assumptions: ${plain(mde.assumptions)}`,
+  };
+}
+
+// Statistical design warning from the service; absent means nothing to warn about.
+export function designWarning(ds) {
+  if (!ds || ds.supported !== false) return null;
+  return `This comparison design is not statistically validated: ${(ds.reasons ?? []).join("; ") || "no reason given"}. Treat the interval as indicative only.`;
+}

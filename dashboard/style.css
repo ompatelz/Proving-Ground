@@ -51,3 +51,5 @@ figure { margin: 8px 0; } figcaption { color: var(--mute); font-size: .875rem; }
 pre { background: var(--panel); border: 1px solid var(--line); padding: 8px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; margin: 4px 0; }
 @media (max-width: 600px) { main { padding: 12px; } th, td { padding: 6px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+.meta, .verdict, .lede, td, th { overflow-wrap: anywhere; }
