@@ -200,3 +200,18 @@ def test_controls_gate_suite_versions(api, pool):
             "agent_config_hash"
         ]
     assert api.post("/v1/suites/controls", json=ctl | {"gold_run_id": "nope"}).status_code == 422
+
+
+@requires_platform
+def test_migration_0004_applies_to_a_database_already_at_a_later_version(db_url):
+    """Upgrade path: a DB that applied 0001-0003 and 0010 but not 0004 gains 0004 safely."""
+    import psycopg
+
+    from proving_ground import db
+
+    db.migrate(db_url)
+    with psycopg.connect(db_url, autocommit=True) as c:
+        c.execute("DROP TABLE suite_controls, task_hidden, task_plans, bound_suites")
+        c.execute("DELETE FROM schema_migrations WHERE version=4")
+    assert db.migrate(db_url) == [4]
+    assert db.migrate(db_url) == []

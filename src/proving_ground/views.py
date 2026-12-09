@@ -122,7 +122,7 @@ def trial_detail(conn: Conn, trial_id: str) -> dict[str, Any]:
     arts = {
         a["kind"]: a
         for a in conn.execute(
-            "SELECT kind, size, sha256, attempt_no, content FROM artifacts WHERE trial_id=%s ORDER BY attempt_no",
+            "SELECT kind, size, sha256, attempt_no, state, content FROM artifacts WHERE trial_id=%s ORDER BY attempt_no",
             (trial_id,),
         ).fetchall()
     }  # later attempts overwrite earlier ones; the result's attempt is last
@@ -132,7 +132,7 @@ def trial_detail(conn: Conn, trial_id: str) -> dict[str, Any]:
     ).fetchone()
     original = dict(loads_task(manifest["manifest"]).files) if manifest else {}
     patch = {"files": [], "diff": ""}
-    if "patch" in arts:
+    if "patch" in arts and arts["patch"]["content"] is not None:  # NULL = quota-dropped/pruned
         patch = _diff(original, json.loads(bytes(arts["patch"]["content"])))
     calls = conn.execute(
         "SELECT actual_micro, tokens_in, tokens_out FROM proxy_calls WHERE trial_id=%s AND"
@@ -140,7 +140,7 @@ def trial_detail(conn: Conn, trial_id: str) -> dict[str, Any]:
         (trial_id,),
     ).fetchall()
     trajectory, cumulative, k = [], 0.0, 0
-    if "trace" in arts:
+    if "trace" in arts and arts["trace"]["content"] is not None:
         for step, event in enumerate(json.loads(bytes(arts["trace"]["content"])), 1):
             cost = tin = tout = 0
             if event["kind"] == "llm" and k < len(calls):
@@ -192,7 +192,14 @@ def trial_detail(conn: Conn, trial_id: str) -> dict[str, Any]:
         "patch": patch,
         "provenance": prov,
         "artifacts": [
-            {"artifact_id": k, "kind": k, "size_bytes": a["size"], "sha256": a["sha256"]}
+            {
+                "artifact_id": k,
+                "kind": k,
+                "size_bytes": a["size"],
+                "sha256": a["sha256"],
+                "state": a["state"],
+                "available": a["content"] is not None,
+            }
             for k, a in sorted(arts.items())
         ],
         "cost_usd": (res["cost_micro"] / 1e6) if res else 0.0,
