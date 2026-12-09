@@ -63,7 +63,19 @@ def test_evaluate_cases_enforces_case_sets():
     skipped = [{"name": "a", "status": "passed"}, {"name": "b", "status": "skipped"}]
     r = evaluate_cases(["a"], ["b"], skipped)
     assert r["resolved"] is False and r["not_passed"] == ["b"]
-    assert evaluate_cases([], [], ok)["resolved"] is False  # nothing required: never vacuous
+    for args in (
+        ([], [], ok),  # nothing required: never vacuous
+        (["a"], [], ok + [{"name": "a", "status": "failed"}]),  # contradictory duplicate
+        (["a"], [], [{"name": "", "status": "passed"}]),
+        (["a"], [], [{"name": "a", "status": "ok"}]),
+        (["a"], [], [{"name": "a"}]),
+        (["a"], [], "nope"),
+        (["a", "a"], [], ok),
+        (["a"], ["a"], ok),
+        ("a", [], ok),
+    ):
+        with pytest.raises(ValueError):
+            evaluate_cases(*args)
 
 
 @pytest.fixture
@@ -171,7 +183,20 @@ def test_controls_gate_suite_versions(api, pool):
     }
     assert api.post("/v1/suites/controls", json=ctl).status_code == 409  # not finished
     _finish(pool, {gold["run_id"]: tasks, empty["run_id"]: set()})
-    r = api.post("/v1/suites/controls", json=ctl)
-    assert r.status_code == 200 and r.json()["controls_passed"] is True, r.text
-    assert api.get("/v1/suites/big").json()["controls_passed"] is True
+    swapped = ctl | {"gold_run_id": empty["run_id"], "empty_run_id": gold["run_id"]}
+    bad = api.post("/v1/suites/controls", json=swapped).json()
+    assert bad["controls_attested"] is False and bad["gold"]["passed"] is False
+    r = api.post(
+        "/v1/suites/controls", json=ctl
+    )  # a later attempt is not blocked by the failed one
+    assert r.status_code == 200 and r.json()["controls_attested"] is True, r.text
+    assert r.json()["controls_verified"] is False  # attested outcomes, role not proven
+    view = api.get("/v1/suites/big").json()
+    assert view["controls_attested"] is True and view["controls_verified"] is False
+    assert view["controls_evidence"] == {"gold": gold["run_id"], "empty": empty["run_id"]}
+    with pool.connection() as c:
+        assert c.execute("SELECT count(*) AS n FROM suite_controls").fetchone()["n"] == 4
+        assert c.execute("SELECT detail FROM suite_controls").fetchone()["detail"][
+            "agent_config_hash"
+        ]
     assert api.post("/v1/suites/controls", json=ctl | {"gold_run_id": "nope"}).status_code == 422

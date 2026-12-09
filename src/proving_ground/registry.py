@@ -108,7 +108,7 @@ def suite_view(conn: Conn, suite_id: str, version: str | None = None) -> dict[st
         "suite_hash": row["suite_hash"],
         "task_count": row["task_count"],
         "provenance": row["provenance"],
-        "controls_passed": _controls_passed(conn, row["suite_id"], row["version"]),
+        **_controls_state(conn, row["suite_id"], row["version"]),
         "tasks": tasks,
         "created_at": row["created_at"].isoformat(),
     }
@@ -581,7 +581,7 @@ def run_view(conn: Conn, run_id: str) -> dict[str, Any]:
     }
 
 
-def _controls_passed(conn: Conn, suite_id: str, version: str) -> bool:
-    from proving_ground.binding import controls_passed  # binding imports this module
+def _controls_state(conn: Conn, suite_id: str, version: str) -> dict[str, Any]:
+    from proving_ground.binding import controls_state  # binding imports this module
 
-    return controls_passed(conn, suite_id, version)
+    return controls_state(conn, suite_id, version)

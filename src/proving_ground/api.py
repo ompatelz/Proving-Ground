@@ -120,9 +120,12 @@ def create_app(
             return _plain(binding.bound_view(conn, suite_id, version))
 
     @app.post("/v1/suites/controls", dependencies=[Depends(writer)])
-    def suite_controls(body: dict[str, Any] = JSONBody) -> dict[str, Any]:
+    def suite_controls(
+        body: dict[str, Any] = JSONBody, authorization: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        who = _who(authorization)
         with pool.connection() as conn:
-            return binding.record_controls(conn, body)
+            return binding.record_controls(conn, body, who)
 
     @app.get("/v1/suites/{suite_id}", dependencies=[Depends(reader)])
     def get_suite(suite_id: str, version: str | None = None) -> dict[str, Any]:

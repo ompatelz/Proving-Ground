@@ -90,11 +90,14 @@ The proxy **enforces a ledger**; it does not guarantee what a provider invoices.
   (`bound_by`). Rebinding a version differently is a 409; the tables reject UPDATE/DELETE.
 - `binding.evaluate_cases` is the enforced rule for bound tasks: resolved only if every F2P and
   P2P case is present and `passed`; missing, skipped, errored or failed required cases are not
-  success. **It is not yet called by a worker**: bound tasks are not executable, and `POST /v1/runs`
+  success. It rejects duplicate/invalid case data with ValueError. **It is not yet called by a worker**: bound tasks are not executable, and `POST /v1/runs`
   on a bound suite returns 501 rather than faking a result.
-- `POST /v1/suites/controls` attests an executable suite version from a finished gold run (all
-  resolved) and an empty run (none resolved). The first attestation per kind is immutable;
-  `GET /v1/suites/{id}` reports `controls_passed`. Nothing yet blocks runs on unattested suites.
+- `POST /v1/suites/controls` **attests** an executable suite version from a finished run the writer
+  calls gold (all tasks resolved) and one called empty (none resolved). Each attempt is appended
+  (never rewritten, failed attempts included) with the runs' agent adapter and config hash as
+  evidence. `GET /v1/suites/{id}` derives `controls_attested` from the latest qualifying evidence and
+  always reports `controls_verified: false`: nothing proves the submissions were the real gold patch
+  or an empty one until a trusted control-run path exists. Nothing blocks runs on unattested suites.
 - `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` plus p50/p95 latency of
   agent-side trials; trial detail carries `analysis_tags` (status-derived rules; traces have no tool
   events yet, so loop/edit heuristics cannot fire).

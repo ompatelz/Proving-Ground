@@ -24,21 +24,50 @@ IMAGE_DIGEST = re.compile(r"^[a-z0-9][a-z0-9._/:-]{0,200}@sha256:[0-9a-f]{64}$")
 BIND_KEYS = {"suite", "expected_suite_hash", "images", "scorer"}
 
 
-def evaluate_cases(
-    fail_to_pass: list[str], pass_to_pass: list[str], cases: list[dict[str, str]]
-) -> dict[str, Any]:
-    """Enforce the case sets. Resolved only if every F2P and every P2P case is present and
-    passed; missing, skipped, errored or failed required cases are never success."""
-    status = {c["name"]: c["status"] for c in cases}
-    required = [*fail_to_pass, *pass_to_pass]
+CASE_STATUSES = frozenset({"passed", "failed", "error", "skipped"})
+
+
+def _names(value: Any, what: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(n, str) and n for n in value):
+        raise ValueError(f"{what} must be a list of non-empty strings")
+    if len(set(value)) != len(value):
+        raise ValueError(f"{what} contains duplicates")
+    return value
+
+
+def evaluate_cases(fail_to_pass: Any, pass_to_pass: Any, cases: Any) -> dict[str, Any]:
+    """Enforce the case sets. Resolved only if every F2P and P2P case is present and passed;
+    missing, skipped, errored or failed required cases are never success. Malformed input
+    (duplicate or invalid names, unknown statuses, empty or overlapping required sets) raises
+    ValueError instead of being silently collapsed."""
+    f2p, p2p = _names(fail_to_pass, "fail_to_pass"), _names(pass_to_pass, "pass_to_pass")
+    if not f2p:
+        raise ValueError("fail_to_pass must be non-empty")
+    if set(f2p) & set(p2p):
+        raise ValueError("fail_to_pass and pass_to_pass overlap")
+    if not isinstance(cases, list):
+        raise ValueError("cases must be a list")
+    status: dict[str, str] = {}
+    for c in cases:
+        if not isinstance(c, dict) or set(c) != {"name", "status"}:
+            raise ValueError("each case needs exactly name and status")
+        name, st = c["name"], c["status"]
+        if not isinstance(name, str) or not name:
+            raise ValueError("invalid case name")
+        if st not in CASE_STATUSES:
+            raise ValueError(f"invalid case status {st!r}")
+        if name in status:
+            raise ValueError(f"duplicate case name {name!r}")
+        status[name] = st
+    required = [*f2p, *p2p]
     missing = sorted(n for n in required if n not in status)
     bad = sorted(n for n in required if n in status and status[n] != "passed")
     return {
-        "resolved": bool(fail_to_pass) and not missing and not bad,
+        "resolved": not missing and not bad,
         "missing": missing,
         "not_passed": bad,
-        "f2p_total": len(fail_to_pass),
-        "p2p_total": len(pass_to_pass),
+        "f2p_total": len(f2p),
+        "p2p_total": len(p2p),
     }
 
 
@@ -51,6 +80,8 @@ def _plan(task: dict[str, Any], image: str, scorer: dict[str, Any]) -> dict[str,
         "task_id": task["task_id"],
         "repo": task["repo"],
         "base_commit": task["base_commit"],
+        "issue_text": task["issue_text"],  # the agent-visible problem statement
+        "hints_included": False,  # hints_text is deliberately not carried into plans
         "setup_commit": env["setup_commit"],
         "image": image,
         "setup_steps": env["setup_steps"],
@@ -169,9 +200,11 @@ def bound_view(conn: Conn, suite_id: str, version: str | None = None) -> dict[st
     }
 
 
-def record_controls(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
-    """Attest an executable suite version: a gold-patch run must resolve every task and an
-    empty-submission run must resolve none. Both runs must be finished and cover the suite."""
+def record_controls(conn: Conn, body: dict[str, Any], who: str) -> dict[str, Any]:
+    """Append a control attempt. This is ATTESTATION, not verification: the writer names a gold run
+    and an empty run and we check their outcomes fit (all resolved / none resolved, full coverage,
+    both finished). The submissions are not proven to be the gold patch or an empty patch, so
+    ``controls_verified`` stays false until a trusted control-run path exists."""
     if set(body) != {"suite_id", "version", "gold_run_id", "empty_run_id"}:
         raise RegistryError("controls need suite_id, version, gold_run_id, empty_run_id")
     suite_id, version = body["suite_id"], body["version"]
@@ -183,7 +216,9 @@ def record_controls(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"schema_version": 1, "suite_id": suite_id, "version": version}
     for kind, key, want in (("gold", "gold_run_id", True), ("empty", "empty_run_id", False)):
         run = conn.execute(
-            "SELECT run_id, suite_id, suite_version FROM runs WHERE run_id=%s", (body[key],)
+            "SELECT r.run_id, r.suite_id, r.suite_version, a.adapter, a.config FROM runs r"
+            " JOIN agents a USING (agent_id) WHERE r.run_id=%s",
+            (body[key],),
         ).fetchone()
         if run is None or (run["suite_id"], run["suite_version"]) != (suite_id, version):
             raise RegistryError(f"{key} is not a run of {suite_id}@{version}")
@@ -206,25 +241,31 @@ def record_controls(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
             "expected_tasks": n["task_count"],
             "resolved": sum(1 for r in rows if r["resolved"]),
             "not_completed": len(rows) - len(valid),
+            "agent_adapter": run["adapter"],  # evidence of what was run, not proof of role
+            "agent_config_hash": fingerprint(run["config"]),
         }
         conn.execute(
-            "INSERT INTO suite_controls (suite_id, version, kind, run_id, passed, detail)"
-            " VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-            (suite_id, version, kind, run["run_id"], ok, Jsonb(detail)),
+            "INSERT INTO suite_controls (suite_id, version, kind, run_id, passed, detail, attested_by)"
+            " VALUES (%s,%s,%s,%s,%s,%s,%s)",
+            (suite_id, version, kind, run["run_id"], ok, Jsonb(detail), who),
         )
-        stored = conn.execute(  # first attestation wins: controls are immutable per suite version
-            "SELECT run_id, passed, detail FROM suite_controls WHERE suite_id=%s AND version=%s AND kind=%s",
-            (suite_id, version, kind),
-        ).fetchone()
-        assert stored is not None
-        out[kind] = {"run_id": stored["run_id"], "passed": stored["passed"], **stored["detail"]}
-    out["controls_passed"] = controls_passed(conn, suite_id, version)
+        out[kind] = {"run_id": run["run_id"], "passed": ok, **detail}
+    out.update(controls_state(conn, suite_id, version))
     return out
 
 
-def controls_passed(conn: Conn, suite_id: str, version: str) -> bool:
+def controls_state(conn: Conn, suite_id: str, version: str) -> dict[str, Any]:
+    """Latest qualifying evidence derived from the append-only history (old rows never change)."""
     rows = conn.execute(
-        "SELECT kind, passed FROM suite_controls WHERE suite_id=%s AND version=%s",
+        "SELECT kind, run_id FROM suite_controls WHERE suite_id=%s AND version=%s AND passed"
+        " ORDER BY attempt_id DESC",
         (suite_id, version),
     ).fetchall()
-    return {r["kind"] for r in rows if r["passed"]} == {"gold", "empty"}
+    latest: dict[str, str] = {}
+    for r in rows:
+        latest.setdefault(r["kind"], r["run_id"])
+    return {
+        "controls_attested": set(latest) == {"gold", "empty"},
+        "controls_verified": False,  # no trusted control-run path yet
+        "controls_evidence": latest,
+    }

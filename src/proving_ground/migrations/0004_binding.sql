@@ -15,11 +15,13 @@ CREATE TABLE task_hidden (
     gold_patch text, test_patch text, test_files jsonb NOT NULL,
     PRIMARY KEY (suite_id, version, task_id),
     FOREIGN KEY (suite_id, version) REFERENCES bound_suites);
+-- Append-only attempt history. "attested" means a writer pointed at runs whose outcomes fit the
+-- role; nothing here proves the submissions really were the gold patch / an empty patch.
 CREATE TABLE suite_controls (
+    attempt_id bigserial PRIMARY KEY,
     suite_id text NOT NULL, version text NOT NULL, kind text NOT NULL CHECK (kind IN ('gold', 'empty')),
     run_id text NOT NULL REFERENCES runs, passed boolean NOT NULL, detail jsonb NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (suite_id, version, kind),
+    attested_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (suite_id, version) REFERENCES suites);
 CREATE TRIGGER bound_suites_immutable BEFORE UPDATE OR DELETE ON bound_suites FOR EACH ROW EXECUTE FUNCTION pg_forbid();
 CREATE TRIGGER task_plans_immutable BEFORE UPDATE OR DELETE ON task_plans FOR EACH ROW EXECUTE FUNCTION pg_forbid();
