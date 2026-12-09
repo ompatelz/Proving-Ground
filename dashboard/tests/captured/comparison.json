@@ -1,0 +1,535 @@
+{
+ "analysis": {
+  "analysis_version": "pg-analysis/1",
+  "base": {
+   "n_pairs": 8,
+   "pass_rate": 1.0,
+   "resolved": 8,
+   "wilson_ci": null
+  },
+  "bootstrap": {
+   "resamples": 2000,
+   "seed": 0,
+   "unit": "task"
+  },
+  "candidate": {
+   "n_pairs": 8,
+   "pass_rate": 0.75,
+   "resolved": 6,
+   "wilson_ci": null
+  },
+  "confidence": 0.9,
+  "cost": {
+   "complete": true,
+   "conditioning": "zero-success resamples dropped; see undefined_resample_fraction",
+   "interval_method": "task_cluster_expanded_percentile_bootstrap",
+   "metrics": {
+    "cost_per_resolved_base": {
+     "ci": [
+      0.0,
+      0.0
+     ],
+     "estimate": 0.0,
+     "undefined_resample_fraction": 0.0
+    },
+    "cost_per_resolved_candidate": {
+     "ci": [
+      0.0,
+      0.0
+     ],
+     "estimate": 0.0,
+     "undefined_resample_fraction": 0.0040000000000000036
+    },
+    "cost_per_resolved_ratio": {
+     "ci": null,
+     "estimate": null,
+     "undefined_resample_fraction": 1.0
+    },
+    "cost_per_trial_base": {
+     "ci": [
+      0.0,
+      0.0
+     ],
+     "estimate": 0.0,
+     "undefined_resample_fraction": 0.0
+    },
+    "cost_per_trial_candidate": {
+     "ci": [
+      0.0,
+      0.0
+     ],
+     "estimate": 0.0,
+     "undefined_resample_fraction": 0.0
+    },
+    "cost_per_trial_diff": {
+     "ci": [
+      0.0,
+      0.0
+     ],
+     "estimate": 0.0,
+     "undefined_resample_fraction": 0.0
+    }
+   },
+   "n_pairs_cost_missing": 0,
+   "n_pairs_with_cost": 8,
+   "undefined_reasons": {},
+   "validation": {
+    "reasons": [
+     "unvalidated_small_sample: 4 tasks < 40",
+     "too_few_successes: base/candidate < 20 resolved (ratio bootstrap is conditioned on resamples with successes)"
+    ],
+    "supported": false,
+    "validated_confidence_levels": [
+     0.9
+    ],
+    "version": "design-validity/2"
+   }
+  },
+  "design": {
+   "n_pairs": 8,
+   "n_tasks": 4,
+   "seeds_per_task": [
+    2,
+    2
+   ],
+   "single_seed_per_task": false
+  },
+  "design_support": {
+   "design": "repeated_seed",
+   "reasons": [
+    "unvalidated_small_sample: 4 tasks < 40"
+   ],
+   "supported": false,
+   "validated_confidence_levels": [
+    0.9
+   ],
+   "version": "design-validity/2"
+  },
+  "estimate": {
+   "bootstrap_ci_degenerate": false,
+   "bootstrap_ci_role": "descriptive_only_not_validated_for_gating",
+   "bootstrap_ci_secondary": [
+    -1.0,
+    0.0
+   ],
+   "ci": [
+    -0.8383408587004553,
+    0.33834085870045527
+   ],
+   "confidence": 0.9,
+   "difference": -0.25,
+   "interval_degenerate": false,
+   "method": "task_cluster_t_interval",
+   "p_value_two_sided": null
+  },
+  "exclusions": {
+   "excluded_fraction": 0.0,
+   "items": [],
+   "n_excluded": 0,
+   "n_expected_pairs": 8
+  },
+  "flips": {
+   "improved": 0,
+   "regressed": 1,
+   "unchanged": 3
+  },
+  "kind": "observed",
+  "matched_set_hash": "f42c95ccae91a4186ca87a8ace9e39e0f3cb086dd747e415f94509a294592812",
+  "paired_table": {
+   "base_only": 2,
+   "both": 6,
+   "candidate_only": 0,
+   "neither": 0
+  },
+  "schema": "pg-comparison/1",
+  "tasks": [
+   {
+    "base_resolved": 2,
+    "base_trial_ids": [
+     "1859ca9d91d4ceccd58a2354801d9affc31ac12e1e21d2ebc1e17eda60df1078",
+     "c68c6b29306b89322f431c4af2bd98c20a5d7eb2dfe621fff68232e85c1f4263"
+    ],
+    "candidate_resolved": 2,
+    "candidate_trial_ids": [
+     "d01dccac6613447d5dcd1753621d611c1ec53ced0c0344ccde7d32ae00fe1f4d",
+     "a782e64604b9bb7820a1ad12cdf2bb49881fc1382a77faf1aa9f40ebc1ce69d2"
+    ],
+    "change": "unchanged",
+    "n_pairs": 2,
+    "task_hash": "1709894f249795cd6aab50bb1a7dd54f3dab0fd513dbffe4f2622a7a4ab3a015"
+   },
+   {
+    "base_resolved": 2,
+    "base_trial_ids": [
+     "dc09871b05cb4d4075e9c89fc6a9646d1b22cad8e4df9a11c8d5666f38255f59",
+     "438f336ec9ecd1c6921003c79588f8960f0cf17b702407a0b4458c5ee3f9a552"
+    ],
+    "candidate_resolved": 2,
+    "candidate_trial_ids": [
+     "efde59b91f60390f7f71706b52086807dda9ce6164953f3315b5cdce91c35a4d",
+     "fb461fd2a6c75d80fa142122012eb563798905c91640192d580d309ad62492b8"
+    ],
+    "change": "unchanged",
+    "n_pairs": 2,
+    "task_hash": "1afe9e586504ed1de2a4a899a0a5dcba3af5c866f6a802ca6c65ac31bb9f876b"
+   },
+   {
+    "base_resolved": 2,
+    "base_trial_ids": [
+     "a6fffd9795e7590433e69d85170b3da8aec423f1940371281fb7c5114f491c5c",
+     "d511ff46ac6723b3daab6ea29c32358d23f20e42c6611f6fa5121fc88d6dada9"
+    ],
+    "candidate_resolved": 2,
+    "candidate_trial_ids": [
+     "3a187ba30337c13bd4a3dd32a96fa64b81ff438e4fbd5cbe8abad5b195292093",
+     "fdeda5a313159d385adddeca2f09a710ff91ef9966e892d4a6121b8b4d754366"
+    ],
+    "change": "unchanged",
+    "n_pairs": 2,
+    "task_hash": "2d255d38502db7cba055c472f1786df95eb228c31ec527f144996c466511def8"
+   },
+   {
+    "base_resolved": 2,
+    "base_trial_ids": [
+     "5f3496dc36b7efd9f0c90587464f61cd706f09ec2604c736594dc99aa92c5dee",
+     "9931776fce47a0ae0ed537c7aa61d633c140ce3d75f418779fe35ab14fc2e7fe"
+    ],
+    "candidate_resolved": 0,
+    "candidate_trial_ids": [
+     "3cbfccdf210c2e6ab1d96c3bf324dbe2497d9fe915cc921e37b5da59e0a244c2",
+     "d786ae3458a3c3530bf991d6d86dda3ee4b1a812c7b2e92be324cc4977fa3f5b"
+    ],
+    "change": "regressed",
+    "n_pairs": 2,
+    "task_hash": "6c34eb3e97705b71955131f19970b4f846bc13290f4e7bf4d27735a458eb136c"
+   }
+  ],
+  "wilson_note": "Wilson assumes independent trials; null when tasks have repeated seeds"
+ },
+ "base": {
+  "agent": {
+   "agent_id": "377279cad2611aa0b7b89da092712e9a83e664bf90767a14515278ec31209e45",
+   "git_sha": "1111111111111111111111111111111111111111",
+   "model": "mock-model",
+   "name": "live-base",
+   "version": "t4"
+  },
+  "analysis_version": "pg-analysis/1",
+  "cache_identity": "babd4a891220abc074a0cdaeddc33b067c12f3051486a01628135b2c5cfad3f2",
+  "cancel_requested": false,
+  "concurrency": 2,
+  "created_at": "2026-12-09T08:41:43.307661+00:00",
+  "label": "live-base@t4",
+  "max_attempts": 3,
+  "progress": {
+   "cancelled": 0,
+   "completed": 8,
+   "failed": 0,
+   "queued": 0,
+   "running": 0,
+   "total": 8
+  },
+  "request_id": "babd4a891220abc074a0cdaeddc33b067c12f3051486a01628135b2c5cfad3f2",
+  "run_id": "6696e5ae0cb04990bacc113a1f616d9c",
+  "schema_version": 1,
+  "scorer_version": "docker-unittest-runner",
+  "seeds": [
+   0,
+   1
+  ],
+  "spec": {
+   "analysis_version": "pg-analysis/1",
+   "budgets": {
+    "agent_timeout_s": 120.0,
+    "per_run_usd": 1.0,
+    "per_trial_tokens": 20000.0,
+    "per_trial_usd": 0.1,
+    "score_timeout_s": 60.0
+   },
+   "limits": {
+    "cpus": 1.0,
+    "memory_mb": 256,
+    "pids": 64
+   },
+   "scorer_version": "docker-unittest-runner",
+   "seeds": [
+    0,
+    1
+   ],
+   "task_ids": [
+    "syn-add",
+    "syn-clamp",
+    "syn-even",
+    "syn-reverse"
+   ]
+  },
+  "status": "completed",
+  "suite": {
+   "hash": "8f07c8880336ab38e8c29b872e0eba1d5486639561b43dad19d06b2abb7173d1",
+   "provenance": {
+    "acquired_on": "generated",
+    "exclusion_rationale": "none",
+    "source": "proving-ground synthetic harness suite",
+    "terms_review": "not applicable: original synthetic code"
+   },
+   "suite_id": "synthetic",
+   "task_count": 4,
+   "version": "synthetic-v1"
+  },
+  "summary": {
+   "agent_failures": 0,
+   "cost_per_resolved_usd": 0.0,
+   "cost_per_trial_usd": 0.0,
+   "infra_failures": 0,
+   "interval_method": "wilson",
+   "level": 0.95,
+   "n_trials": 8,
+   "rate": 1.0,
+   "rate_high": 1.0,
+   "rate_low": 0.6755924316585924,
+   "reserved_usd": 0.0,
+   "resolved": 8,
+   "retries": 0,
+   "run_cost_cap_usd": 1.0,
+   "spent_usd": 0.0,
+   "tokens": 0
+  },
+  "synthetic": true
+ },
+ "base_run_id": "6696e5ae0cb04990bacc113a1f616d9c",
+ "candidate": {
+  "agent": {
+   "agent_id": "e15d3dc00dd9e75845bf4dd1be4042e6d8b9cb6fd37463452d123ea853208b15",
+   "git_sha": "2222222222222222222222222222222222222222",
+   "model": "mock-model",
+   "name": "live-cand",
+   "version": "t4"
+  },
+  "analysis_version": "pg-analysis/1",
+  "cache_identity": "eef0466c3511db5adc7cd64f876259f8e69224c1e77487f7739d835f0bfc1fef",
+  "cancel_requested": false,
+  "concurrency": 2,
+  "created_at": "2026-12-09T08:41:43.465174+00:00",
+  "label": "live-cand@t4",
+  "max_attempts": 3,
+  "progress": {
+   "cancelled": 0,
+   "completed": 8,
+   "failed": 0,
+   "queued": 0,
+   "running": 0,
+   "total": 8
+  },
+  "request_id": "d54ff1cf28170eb874f62106b72cf6aa4a48569685b528e0efbdb82d7a0cd530",
+  "run_id": "63642ddceba044cd8133a202a699b382",
+  "schema_version": 1,
+  "scorer_version": "docker-unittest-runner",
+  "seeds": [
+   0,
+   1
+  ],
+  "spec": {
+   "analysis_version": "pg-analysis/1",
+   "budgets": {
+    "agent_timeout_s": 120.0,
+    "per_run_usd": 1.0,
+    "per_trial_tokens": 20000.0,
+    "per_trial_usd": 0.1,
+    "score_timeout_s": 60.0
+   },
+   "limits": {
+    "cpus": 1.0,
+    "memory_mb": 256,
+    "pids": 64
+   },
+   "scorer_version": "docker-unittest-runner",
+   "seeds": [
+    0,
+    1
+   ],
+   "task_ids": [
+    "syn-add",
+    "syn-clamp",
+    "syn-even",
+    "syn-reverse"
+   ]
+  },
+  "status": "completed",
+  "suite": {
+   "hash": "8f07c8880336ab38e8c29b872e0eba1d5486639561b43dad19d06b2abb7173d1",
+   "provenance": {
+    "acquired_on": "generated",
+    "exclusion_rationale": "none",
+    "source": "proving-ground synthetic harness suite",
+    "terms_review": "not applicable: original synthetic code"
+   },
+   "suite_id": "synthetic",
+   "task_count": 4,
+   "version": "synthetic-v1"
+  },
+  "summary": {
+   "agent_failures": 2,
+   "cost_per_resolved_usd": 0.0,
+   "cost_per_trial_usd": 0.0,
+   "infra_failures": 0,
+   "interval_method": "wilson",
+   "level": 0.95,
+   "n_trials": 8,
+   "rate": 0.75,
+   "rate_high": 0.9285207879020445,
+   "rate_low": 0.40927542792725174,
+   "reserved_usd": 0.0,
+   "resolved": 6,
+   "retries": 0,
+   "run_cost_cap_usd": 1.0,
+   "spent_usd": 0.0,
+   "tokens": 0
+  },
+  "synthetic": true
+ },
+ "candidate_run_id": "63642ddceba044cd8133a202a699b382",
+ "comparison_id": "6f2710cead07d08764447f83a2dfb1fc",
+ "cost": {
+  "complete": true,
+  "delta_per_resolved_usd": 0.0
+ },
+ "created_at": "2026-12-09T08:42:18.057413+00:00",
+ "design_support": {
+  "design": "repeated_seed",
+  "reasons": [
+   "unvalidated_small_sample: 4 tasks < 40"
+  ],
+  "supported": false,
+  "validated_confidence_levels": [
+   0.9
+  ],
+  "version": "design-validity/2"
+ },
+ "estimate": {
+  "diff": -0.25,
+  "high": 0.33834085870045527,
+  "level": 0.9,
+  "low": -0.8383408587004553
+ },
+ "excluded": [],
+ "flip_rule": "task flips when its pass fraction over the paired seeds changes; fixed = candidate higher, broken = lower",
+ "flips": [
+  {
+   "base_solved": 2,
+   "base_trial_id": "5f3496dc36b7efd9f0c90587464f61cd706f09ec2604c736594dc99aa92c5dee",
+   "candidate_solved": 0,
+   "candidate_trial_id": "3cbfccdf210c2e6ab1d96c3bf324dbe2497d9fe915cc921e37b5da59e0a244c2",
+   "direction": "broken",
+   "seeds": 2,
+   "task_id": "syn-clamp"
+  }
+ ],
+ "gate": {
+  "policy_id": "live-noninferiority",
+  "policy_version": "018b3c6a2fac03ca59ee49ad5c266c73ee08c5439a2cbab199f2c669c0c289ed",
+  "raw": {
+   "analysis_version": "pg-analysis/1",
+   "caveat": "Verdict is a rule over interval evidence under this policy, not proof of equivalence or superiority; one gate evaluation only (no sequential-peeking correction).",
+   "criteria": {
+    "cost": "not_gated",
+    "guards": [
+     "design_unsupported: unvalidated_small_sample: 4 tasks < 40"
+    ],
+    "quality": "inconclusive"
+   },
+   "evidence": {
+    "ci": [
+     -0.8383408587004553,
+     0.33834085870045527
+    ],
+    "cost_per_resolved_ratio": {
+     "ci": null,
+     "estimate": null,
+     "undefined_resample_fraction": 1.0
+    },
+    "design_support": {
+     "design": "repeated_seed",
+     "reasons": [
+      "unvalidated_small_sample: 4 tasks < 40"
+     ],
+     "supported": false,
+     "validated_confidence_levels": [
+      0.9
+     ],
+     "version": "design-validity/2"
+    },
+    "difference": -0.25,
+    "excluded_fraction": 0.0,
+    "matched_set_hash": "f42c95ccae91a4186ca87a8ace9e39e0f3cb086dd747e415f94509a294592812",
+    "mde": {
+     "reason": "assumption_required: task_concentration and effect_sd",
+     "status": "unavailable"
+    },
+    "method": "task_cluster_t_interval",
+    "n_pairs": 8,
+    "n_tasks": 4
+   },
+   "policy": {
+    "confidence": 0.9,
+    "cost_ratio_max": null,
+    "max_excluded_fraction": 0.5,
+    "max_undefined_resample_fraction": 0.05,
+    "min_pairs": 4,
+    "name": "live-noninferiority",
+    "quality_margin": 0.1,
+    "quality_mode": "noninferiority",
+    "schema": "pg-gate-policy/1"
+   },
+   "policy_digest": "018b3c6a2fac03ca59ee49ad5c266c73ee08c5439a2cbab199f2c669c0c289ed",
+   "reasons": [
+    "design_unsupported: unvalidated_small_sample: 4 tasks < 40",
+    "quality inconclusive: noninferiority threshold -0.100; difference CI [-0.838, +0.338] at 90% (task_cluster_t_interval)"
+   ],
+   "schema": "pg-gate/1",
+   "verdict": "inconclusive"
+  },
+  "reasons": [
+   "design_unsupported: unvalidated_small_sample: 4 tasks < 40",
+   "quality inconclusive: noninferiority threshold -0.100; difference CI [-0.838, +0.338] at 90% (task_cluster_t_interval)"
+  ],
+  "thresholds": {
+   "confidence": 0.9,
+   "cost_ratio_max": null,
+   "max_excluded_fraction": 0.5,
+   "max_undefined_resample_fraction": 0.05,
+   "min_pairs": 4,
+   "name": "live-noninferiority",
+   "quality_margin": 0.1,
+   "quality_mode": "noninferiority",
+   "schema": "pg-gate-policy/1"
+  },
+  "verdict": "inconclusive"
+ },
+ "matched_set_hash": "f42c95ccae91a4186ca87a8ace9e39e0f3cb086dd747e415f94509a294592812",
+ "mde": {
+  "alpha": null,
+  "assumptions": null,
+  "baseline_rate": null,
+  "design": null,
+  "n": null,
+  "note": null,
+  "power": null,
+  "reason": "assumption_required: task_concentration and effect_sd",
+  "status": "unavailable",
+  "value": null
+ },
+ "method": {
+  "name": "task_cluster_t_interval",
+  "version": "pg-analysis/1"
+ },
+ "n_pairs": 8,
+ "p_value": null,
+ "schema_version": 1,
+ "synthetic": true,
+ "table": {
+  "both": 6,
+  "neither": 0,
+  "only_base": 2,
+  "only_candidate": 0
+ }
+}

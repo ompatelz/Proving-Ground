@@ -1,0 +1,140 @@
+{
+ "artifacts": [
+  {
+   "artifact_id": "run-cand-syn-001-s0-patch",
+   "kind": "patch",
+   "size_bytes": 212
+  }
+ ],
+ "attempts": [
+  {
+   "detail": "scored in a fresh container",
+   "n": 1,
+   "status": "completed"
+  }
+ ],
+ "failure_tags": [],
+ "patch": {
+  "diff": "--- a/src/clamp.py\n+++ b/src/clamp.py\n@@\n-    return x\n+    return max(lo, min(x, hi))\n",
+  "files": [
+   {
+    "added": 1,
+    "path": "src/clamp.py",
+    "removed": 1
+   }
+  ]
+ },
+ "resolved": true,
+ "run_id": "run-cand",
+ "schema_version": 1,
+ "scorer": {
+  "cases": [
+   {
+    "name": "test_inside_range",
+    "outcome": "passed"
+   },
+   {
+    "name": "test_below_min",
+    "outcome": "passed"
+   },
+   {
+    "name": "test_above_max",
+    "outcome": "passed"
+   }
+  ],
+  "command": "python -m unittest",
+  "detail": "All declared tests passed",
+  "version": "fixture-scorer-0"
+ },
+ "seed": 0,
+ "status": "scored",
+ "synthetic": true,
+ "task_id": "syn-001",
+ "trajectory": [
+  {
+   "content": "Read the task and list files",
+   "cost_usd": 0.0199,
+   "cumulative_cost_usd": 0.0199,
+   "kind": "model_call",
+   "redactions": 0,
+   "step": 1,
+   "summary": "Read the task and list files",
+   "tokens_in": 3980,
+   "tokens_out": 796,
+   "tool": null
+  },
+  {
+   "content": "read_file(path='src/clamp.py') with key sk-fixturefixturefixture1234567890",
+   "cost_usd": 0.0,
+   "cumulative_cost_usd": 0.0199,
+   "kind": "tool_call",
+   "redactions": 0,
+   "step": 2,
+   "summary": "Open the file named in the task",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "tool": "read_file"
+  },
+  {
+   "content": "File contents returned (42 lines)",
+   "cost_usd": 0.0,
+   "cumulative_cost_usd": 0.0199,
+   "kind": "tool_result",
+   "redactions": 0,
+   "step": 3,
+   "summary": "File contents returned (42 lines)",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "tool": "read_file"
+  },
+  {
+   "content": "Decide on a one-line change",
+   "cost_usd": 0.0105,
+   "cumulative_cost_usd": 0.0304,
+   "kind": "model_call",
+   "redactions": 0,
+   "step": 4,
+   "summary": "Decide on a one-line change",
+   "tokens_in": 2100,
+   "tokens_out": 420,
+   "tool": null
+  },
+  {
+   "content": "Write the edit",
+   "cost_usd": 0.0,
+   "cumulative_cost_usd": 0.0304,
+   "kind": "tool_call",
+   "redactions": 0,
+   "step": 5,
+   "summary": "Write the edit",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "tool": "edit_file"
+  },
+  {
+   "content": "Run the task tests",
+   "cost_usd": 0.0,
+   "cumulative_cost_usd": 0.0304,
+   "kind": "tool_call",
+   "redactions": 0,
+   "step": 6,
+   "summary": "Run the task tests",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "tool": "run_tests"
+  },
+  {
+   "content": "All tests passed",
+   "cost_usd": 0.0,
+   "cumulative_cost_usd": 0.0304,
+   "kind": "tool_result",
+   "redactions": 0,
+   "step": 7,
+   "summary": "All tests passed",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "tool": "run_tests"
+  }
+ ],
+ "trial_id": "run-cand-syn-001-s0"
+}

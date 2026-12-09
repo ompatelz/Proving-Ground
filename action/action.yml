@@ -1,0 +1,56 @@
+name: Proving Ground regression gate
+description: Evaluate a base and a candidate agent revision on a fixed suite and return a pass, fail or inconclusive verdict.
+inputs:
+  spec: { description: "Path to the evaluation spec JSON (see CONTRACT.md).", required: true }
+  api-url: { description: "https URL of the Proving Ground service.", required: true }
+  api-token: { description: "Service token. Pass it from a secret; it is never printed.", required: true }
+  policy-id: { description: "Versioned gate policy to apply.", required: true }
+  timeout-s: { description: "Maximum seconds to wait for runs.", default: "3600" }
+  inconclusive: { description: "What an inconclusive verdict does to the job: fail or neutral.", default: "fail" }
+  post-comment: { description: "Set to true to post or update a pull request comment.", default: "false" }
+  github-token: { description: "Token with pull-requests write permission. Required only to post.", default: "" }
+  dashboard-url: { description: "https URL of the dashboard, for evidence links.", default: "" }
+outputs:
+  verdict: { description: "pass, fail or inconclusive.", value: "${{ steps.run.outputs.verdict }}" }
+  verdict-file: { description: "Path to the verdict JSON, for upload as an artifact.", value: "${{ steps.run.outputs.verdict_file }}" }
+  base-cache-key: { description: "Immutable identity of the base run.", value: "${{ steps.run.outputs.base_key }}" }
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      # Inputs travel as environment variables, never spliced into the script text.
+      env:
+        PG_SPEC: ${{ inputs.spec }}
+        PG_API_URL: ${{ inputs.api-url }}
+        PG_API_TOKEN: ${{ inputs.api-token }}
+        PG_POLICY: ${{ inputs.policy-id }}
+        PG_TIMEOUT: ${{ inputs.timeout-s }}
+        PG_INCONCLUSIVE: ${{ inputs.inconclusive }}
+        PG_POST_COMMENT: ${{ inputs.post-comment }}
+        GITHUB_TOKEN_INPUT: ${{ inputs.github-token }}
+        PG_DASHBOARD: ${{ inputs.dashboard-url }}
+      run: |
+        set -euo pipefail
+        echo "::add-mask::$PG_API_TOKEN"
+        [ -z "$GITHUB_TOKEN_INPUT" ] || echo "::add-mask::$GITHUB_TOKEN_INPUT"
+        pg="$GITHUB_ACTION_PATH/pg_action.py"
+        out="$RUNNER_TEMP/pg-verdict.json"
+        echo "base_key=$(python3 "$pg" identity --spec "$PG_SPEC" --side base)" >> "$GITHUB_OUTPUT"
+        state=$(python3 "$pg" check-event --mode evaluate)
+        if [ "$state" = "skip-fork" ]; then
+          echo "::notice::Skipped: secrets are not available to pull requests from forks."
+          echo "verdict=skipped" >> "$GITHUB_OUTPUT"; exit 0
+        fi
+        python3 "$pg" evaluate --spec "$PG_SPEC" --policy "$PG_POLICY" --api-url "$PG_API_URL" --out "$out" --timeout-s "$PG_TIMEOUT"
+        echo "verdict=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["verdict"])' "$out")" >> "$GITHUB_OUTPUT"
+        echo "verdict_file=$out" >> "$GITHUB_OUTPUT"
+        if [ "$PG_POST_COMMENT" = "true" ]; then
+          python3 "$pg" post --verdict "$out" --dashboard-url "$PG_DASHBOARD"
+        fi
+        set +e
+        python3 "$pg" render --verdict "$out" --dashboard-url "$PG_DASHBOARD" --inconclusive "$PG_INCONCLUSIVE" --out "$RUNNER_TEMP/pg-summary.md" > /dev/null
+        code=$?
+        set -e
+        [ ! -f "$RUNNER_TEMP/pg-summary.md" ] || cat "$RUNNER_TEMP/pg-summary.md" >> "$GITHUB_STEP_SUMMARY"
+        exit $code

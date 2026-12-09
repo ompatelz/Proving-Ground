@@ -16,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 proving-ground = "proving_ground.cli:main"
+proving-ground-client = "proving_ground.client_cli:main"
 
 [dependency-groups]
 dev = ["pytest==8.4.2", "ruff==0.16.2", "mypy==1.20.2"]

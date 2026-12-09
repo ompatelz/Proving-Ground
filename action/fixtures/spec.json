@@ -1,0 +1,46 @@
+{
+ "suite": {
+  "suite_id": "synthetic-demo",
+  "version": "1",
+  "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ },
+ "task_hashes": [
+  "1111111111111111111111111111111111111111111111111111111111111111",
+  "2222222222222222222222222222222222222222222222222222222222222222",
+  "3333333333333333333333333333333333333333333333333333333333333333"
+ ],
+ "seeds": [
+  0,
+  1,
+  2
+ ],
+ "budgets": {
+  "per_trial_usd": 0.5,
+  "per_run_usd": 20,
+  "agent_timeout_s": 600,
+  "score_timeout_s": 300
+ },
+ "scorer_version": "scorer-0",
+ "analysis_version": "analysis-0",
+ "image_digests": [
+  "python@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ ],
+ "agents": {
+  "base": {
+   "name": "anvil",
+   "git_sha": "1111111111111111111111111111111111111111",
+   "config": {
+    "model": "fixture-model"
+   },
+   "image_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "candidate": {
+   "name": "anvil",
+   "git_sha": "2222222222222222222222222222222222222222",
+   "config": {
+    "model": "fixture-model"
+   },
+   "image_digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  }
+ }
+}
