@@ -1,0 +1,190 @@
+# ruff: noqa: E501
+"""Offline checks for the CI action helper. The fake service is a test double, not Proving Ground."""
+
+import copy
+import importlib.util
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1] / "action"
+_spec = importlib.util.spec_from_file_location("pg_action", ROOT / "pg_action.py")
+assert _spec and _spec.loader
+pg = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pg)
+
+
+def load(name: str):
+    return json.loads((ROOT / "fixtures" / name).read_text())
+
+
+def test_identity_is_stable_and_side_specific():
+    spec = load("spec.json")
+    a = pg.cache_identity(spec, "base")
+    assert a == pg.cache_identity(copy.deepcopy(spec), "base")
+    assert a != pg.cache_identity(spec, "candidate")
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda s: s["suite"].update(hash="b" * 64),
+        lambda s: s["task_hashes"].append("9" * 64),
+        lambda s: s["seeds"].append(7),
+        lambda s: s["budgets"].update(per_trial_usd=0.6),
+        lambda s: s.update(scorer_version="scorer-1"),
+        lambda s: s.update(analysis_version="analysis-1"),
+        lambda s: s["image_digests"].append("sha256:" + "e" * 64),
+        lambda s: s["agents"]["base"].update(git_sha="3" * 40),
+        lambda s: s["agents"]["base"]["config"].update(model="other"),
+        lambda s: s["agents"]["base"].update(image_digest="sha256:" + "f" * 64),
+    ],
+)
+def test_every_input_changes_identity(mutate):
+    spec = load("spec.json")
+    before = pg.cache_identity(spec, "base")
+    mutate(spec)
+    assert pg.cache_identity(spec, "base") != before
+
+
+def test_task_order_does_not_matter():
+    spec = load("spec.json")
+    before = pg.cache_identity(spec, "base")
+    spec["task_hashes"].reverse()
+    spec["seeds"].reverse()
+    assert pg.cache_identity(spec, "base") == before
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda s: s["image_digests"].__setitem__(0, "python:3.12"),
+        lambda s: s["agents"]["base"].update(git_sha="main"),
+        lambda s: s.update(seeds=[]),
+        lambda s: s.update(seeds=[1, 1]),
+        lambda s: s["budgets"].update(per_run_usd=0),
+        lambda s: s["suite"].update(hash="latest"),
+        lambda s: s.pop("scorer_version"),
+    ],
+)
+def test_mutable_or_missing_inputs_are_rejected(mutate):
+    spec = load("spec.json")
+    mutate(spec)
+    with pytest.raises(pg.ActionError):
+        pg.cache_identity(spec, "base")
+
+
+def test_event_boundary():
+    fork = {
+        "pull_request": {
+            "head": {"repo": {"full_name": "x/y"}},
+            "base": {"repo": {"full_name": "a/b"}},
+        }
+    }
+    same = {
+        "pull_request": {
+            "head": {"repo": {"full_name": "a/b"}},
+            "base": {"repo": {"full_name": "a/b"}},
+        }
+    }
+    assert pg.check_event("evaluate", "pull_request", same, "", False) == "ok"
+    assert pg.check_event("evaluate", "pull_request", fork, "", False) == "skip-fork"
+    for name in ("pull_request_target", "workflow_run", "issue_comment"):
+        with pytest.raises(pg.ActionError):
+            pg.check_event("evaluate", name, {}, "", False)
+    with pytest.raises(pg.ActionError):  # posting off by default
+        pg.check_event("post", "pull_request", same, "tok", False)
+    with pytest.raises(pg.ActionError):  # no explicit token
+        pg.check_event("post", "pull_request", same, "", True)
+    with pytest.raises(pg.ActionError):  # fork token is read-only
+        pg.check_event("post", "pull_request", fork, "tok", True)
+    with pytest.raises(pg.ActionError):
+        pg.check_event("post", "push", {}, "tok", True)
+    assert pg.check_event("post", "workflow_run", {}, "tok", True) == "ok"
+
+
+def test_render_and_exit_codes():
+    assert pg.exit_code("pass") == 0 and pg.exit_code("fail") == 1
+    assert pg.exit_code("inconclusive") == 2 and pg.exit_code("inconclusive", "neutral") == 0
+    md = pg.render(load("verdict-inconclusive.json"), "https://dash.example", synthetic_ok=True)
+    assert "Inconclusive" in md and "Sample data" in md and "#/compare/cmp-fixture" in md
+    assert md.startswith(pg.MARKER)
+
+
+def test_synthetic_is_refused_by_default():
+    with pytest.raises(pg.ActionError):
+        pg.render(load("verdict-pass.json"))
+
+
+def test_render_neutralises_untrusted_text():
+    v = load("verdict-fail.json")
+    v["synthetic"] = False
+    v["reasons"] = ["<script>x</script> @octocat [click](http://evil.example) `code`"]
+    v["flips"][0]["task_id"] = "@team\n<img src=x>"
+    md = pg.render(v)
+    md = md.split(chr(10), 1)[1]  # first line is the trusted marker
+    assert (
+        "<" not in md and "[click]" not in md and "@octocat" not in md and "http://evil" not in md
+    )
+
+
+def test_unknown_verdict_is_invalid():
+    v = load("verdict-pass.json")
+    v["verdict"] = "PASS"
+    with pytest.raises(pg.ActionError):
+        pg.validate_verdict(v)
+
+
+def test_api_url_must_be_https():
+    with pytest.raises(pg.ActionError):
+        pg.Client("http://example.com", "t")
+    pg.Client("https://example.com", "t")
+
+
+class _Fake(BaseHTTPRequestHandler):
+    seen: list = []
+    polls = 0
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, obj):
+        data = json.dumps({"schema_version": 1, **obj}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        _Fake.seen.append((self.path, self.headers["Authorization"], body))
+        if self.path == "/v1/runs":
+            self._send({"run_id": "r-" + body["client_request_id"][:6]})
+        elif self.path == "/v1/comparisons":
+            self._send({"comparison_id": "cmp-1"})
+        else:
+            self._send(load("verdict-pass.json"))
+
+    def do_GET(self):
+        _Fake.polls += 1
+        self._send({"status": "running" if _Fake.polls == 1 else "completed"})
+
+
+def test_evaluate_flow_against_test_double():
+    server = HTTPServer(("127.0.0.1", 0), _Fake)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        client = pg.Client(f"http://127.0.0.1:{server.server_port}", "secret-token")
+        out = pg.evaluate(
+            client, load("spec.json"), "fixture-policy", poll_s=0, sleep=lambda s: None
+        )
+    finally:
+        server.shutdown()
+    assert out["verdict"] == "pass" and out["comparison_id"] == "cmp-1"
+    runs = [b for p, _, b in _Fake.seen if p == "/v1/runs"]
+    assert runs[0]["reuse_completed"] is True and runs[1]["reuse_completed"] is False
+    assert runs[0]["client_request_id"] != runs[1]["client_request_id"]
+    assert all(auth == "Bearer secret-token" for _, auth, _ in _Fake.seen)
