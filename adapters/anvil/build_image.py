@@ -3,17 +3,20 @@
 
     python adapters/anvil/build_image.py --anvil-src "<path to Anvil repo>" --manifest build.json
 
-Reads Anvil read-only (never writes to it), copies only git-tracked package files (src/anvil,
-pyproject.toml, README.md) plus the wrapper into a temporary Docker context, builds, and writes a
-new manifest file (refuses to overwrite) with the Anvil revision, source hash, model mode and image
-id. Nothing is pushed anywhere. Anvil's source carries no license file, so the image is for local
-use on this machine only: do not publish or redistribute it.
+Reads Anvil read-only (never writes to it), copies only git-tracked regular package files
+(src/anvil, pyproject.toml, README.md) plus the wrapper into a temporary Docker context, builds,
+and writes a new manifest file (refuses to overwrite) with the Anvil revision, source hash, model
+mode and image id. Symlinks, reparse points and anything resolving outside the source root are
+refused. Nothing is pushed anywhere. Anvil's source carries no license file, so the image is for
+local use on this machine only: do not publish or redistribute it.
 """
 
 import argparse
 import hashlib
 import json
-import shutil
+import os
+import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -23,9 +26,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PACKAGE_PATHS = ("src/anvil", "pyproject.toml", "README.md")
 SECRET_NAMES = (".env", ".sqlite", ".jsonl", ".key", ".pem")
-
-
 CRLF = bytes([13, 10])
+REPARSE_POINT = 0x400  # Windows junctions and other reparse points
+BASE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,199}")
 
 
 class BuildError(Exception):
@@ -41,39 +44,76 @@ def git(src: Path, *args: str) -> str:
     return done.stdout
 
 
+def _is_link(path: Path) -> bool:
+    st = path.lstat()
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & REPARSE_POINT)
+
+
+def read_source(src: Path, name: str) -> bytes:
+    """Read one selected file, refusing links anywhere on its path and anything outside src.
+
+    Every component is checked (so a symlinked PARENT directory is caught), then the resolved
+    location, then the file is opened with O_NOFOLLOW where available to narrow the window
+    between check and read."""
+    try:
+        root = src.resolve(strict=True)
+        current = src
+        for part in Path(name).parts:
+            current = current / part
+            if _is_link(current):
+                raise BuildError(f"refusing symlink or reparse point in source path: {name}")
+        if not current.resolve(strict=True).is_relative_to(root):
+            raise BuildError(f"source path resolves outside the Anvil checkout: {name}")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(current, flags)
+    except OSError as exc:
+        raise BuildError(f"cannot read source file {name}: {exc.strerror}") from exc
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise BuildError(f"not a regular file: {name}")
+        return f.read()
+
+
 def tracked_package_files(src: Path) -> list[str]:
-    names = [n for n in git(src, "ls-files", "-z", "--", *PACKAGE_PATHS).split("\0") if n]
+    listing = git(src, "ls-files", "-s", "-z", "--", *PACKAGE_PATHS).split("\0")
+    names = []
+    for entry in filter(None, listing):
+        meta, _, name = entry.partition("\t")
+        if meta.split()[0] == "120000":  # a symlink stored in git, whatever this OS checked out
+            raise BuildError(f"refusing git-tracked symlink: {name}")
+        names.append(name)
     if "pyproject.toml" not in names or not any(n.startswith("src/anvil/") for n in names):
         raise BuildError("not an Anvil checkout: pyproject.toml or src/anvil missing from git")
     bad = [n for n in names if n.endswith(SECRET_NAMES) or "/." in n]
     if bad:
         raise BuildError(f"refusing to copy suspicious files: {bad[:3]}")
+    for name in names:
+        read_source(src, name)  # fail early on links and out-of-tree paths
     return sorted(names)
 
 
 def source_sha256(src: Path, names: list[str]) -> str:
     h = hashlib.sha256()
     for name in names:
-        h.update(name.encode() + b"\0" + hashlib.sha256((src / name).read_bytes()).digest())
+        h.update(name.encode() + b"\0" + hashlib.sha256(read_source(src, name)).digest())
     return h.hexdigest()
+
+
+def normalise_lf(data: bytes) -> bytes:
+    return data.replace(CRLF, b"\n")
 
 
 def assemble(src: Path, names: list[str], context: Path, provenance: dict[str, object]) -> None:
     for name in names:
         dest = context / "anvil-src" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src / name, dest)
+        dest.write_bytes(read_source(src, name))  # boundary re-checked at copy time
     for name in ("Dockerfile", ".dockerignore", "anvil_pg_adapter.py"):
         # LF only: with core.autocrlf a checkout has CRLF and the shebang would break in Linux.
-        data = normalise_lf((HERE / name).read_bytes())
-        (context / name).write_bytes(data)
+        (context / name).write_bytes(normalise_lf((HERE / name).read_bytes()))
     (context / "provenance.json").write_text(
         json.dumps(provenance, sort_keys=True), encoding="utf-8"
     )
-
-
-def normalise_lf(data: bytes) -> bytes:
-    return data.replace(CRLF, b"\n")
 
 
 def docker(*args: str) -> str:
@@ -83,7 +123,33 @@ def docker(*args: str) -> str:
     return done.stdout.strip()
 
 
+def build_args(
+    context: Path, tag: str, base_ref: str, base_id: str, revision: str, digest: str, iidfile: Path
+) -> list[str]:
+    return [
+        "build",
+        "--pull=false",
+        "--build-arg",
+        f"BASE_IMAGE={base_ref}",
+        "--iidfile",
+        str(iidfile),
+        "--tag",
+        tag,
+        "--label",
+        "org.opencontainers.image.licenses=NOASSERTION",
+        "--label",
+        f"pg.anvil.revision={revision}",
+        "--label",
+        f"pg.anvil.source_sha256={digest}",
+        "--label",
+        f"pg.anvil.base_image_id={base_id}",
+        str(context),
+    ]
+
+
 def build(src: Path, tag: str, allow_dirty: bool, base: str) -> dict[str, object]:
+    if not BASE_RE.fullmatch(base):
+        raise BuildError("invalid --base-image reference")
     src = src.resolve(strict=True)
     revision = git(src, "rev-parse", "HEAD").strip()
     dirty = bool(git(src, "status", "--porcelain", "--", *PACKAGE_PATHS).strip())
@@ -91,6 +157,12 @@ def build(src: Path, tag: str, allow_dirty: bool, base: str) -> dict[str, object
         raise BuildError(
             "Anvil package files have uncommitted changes; commit or pass --allow-dirty"
         )
+    # Resolve the base to its immutable local id and build FROM that exact id (no pull), so the
+    # recorded base is the one actually used.
+    base_id = docker("image", "inspect", "--format", "{{.Id}}", base)
+    base_layers = json.loads(
+        docker("image", "inspect", "--format", "{{json .RootFS.Layers}}", base_id)
+    )
     names = tracked_package_files(src)
     digest = source_sha256(src, names)
     wrapper = hashlib.sha256(normalise_lf((HERE / "anvil_pg_adapter.py").read_bytes())).hexdigest()
@@ -99,30 +171,37 @@ def build(src: Path, tag: str, allow_dirty: bool, base: str) -> dict[str, object
         "source_sha256": digest,
         "source_dirty": dirty,
         "model_mode": "mock",
+        "base_image_id": base_id,
         "built_with": {"wrapper_sha256": wrapper, "files": len(names)},
     }
+    # BuildKit cannot FROM a bare image id, so give that exact id a private tag named after it.
+    base_ref = f"pg-anvil-base:{base_id.removeprefix('sha256:')[:16]}"
     with tempfile.TemporaryDirectory(prefix="pg-anvil-ctx-") as tmp:
-        context = Path(tmp)
+        context = Path(tmp) / "context"
+        context.mkdir()
+        iidfile = Path(tmp) / "image.iid"  # beside, not inside, the Docker context
         assemble(src, names, context, provenance)
-        docker(
-            "build",
-            "--pull=false",
-            "--tag",
-            tag,
-            "--label",
-            "org.opencontainers.image.licenses=NOASSERTION",
-            "--label",
-            f"pg.anvil.revision={revision}",
-            "--label",
-            f"pg.anvil.source_sha256={digest}",
-            str(context),
-        )
+        docker("tag", base_id, base_ref)
+        try:
+            docker(*build_args(context, tag, base_ref, base_id, revision, digest, iidfile))
+            if docker("image", "inspect", "--format", "{{.Id}}", base_ref) != base_id:
+                raise BuildError("base tag changed during the build")
+        finally:
+            try:
+                docker("rmi", base_ref)  # only removes the private tag, never the base image
+            except BuildError:
+                pass
+        image_id = iidfile.read_text(encoding="utf-8").strip()  # the image actually built
+    built_layers = json.loads(
+        docker("image", "inspect", "--format", "{{json .RootFS.Layers}}", image_id)
+    )
+    if built_layers[: len(base_layers)] != base_layers:
+        raise BuildError("built image does not sit on the requested base image layers")
     return {
         **provenance,
         "image_tag": tag,
-        "image_id": docker("image", "inspect", "--format", "{{.Id}}", tag),
+        "image_id": image_id,
         "base_image": base,
-        "base_image_id": docker("image", "inspect", "--format", "{{.Id}}", base),
         "built_at": datetime.now(UTC).isoformat(),
         "license_note": "Anvil source has no license file; local-use image, do not publish",
     }
@@ -139,7 +218,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--allow-dirty", action="store_true")
     p.add_argument(
-        "--base-image", default="python:3.12-slim", help="must match the Dockerfile FROM"
+        "--base-image",
+        default="python:3.12-slim",
+        help="local base image to build FROM (resolved to its id; never pulled)",
     )
     args = p.parse_args(argv)
     if args.manifest.exists() or args.manifest.is_symlink():

@@ -1,6 +1,8 @@
 # Local-only build of the Anvil adapter image. Use build_image.py: it assembles a temporary
 # context holding ONLY Anvil's tracked package files, this wrapper and a provenance file.
-FROM python:3.12-slim
+# build_image.py passes the resolved local image id; the default is for manual builds only.
+ARG BASE_IMAGE=python:3.12-slim
+FROM ${BASE_IMAGE}
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY anvil-src/ /tmp/anvil-src/
 RUN pip install --no-cache-dir /tmp/anvil-src && rm -rf /tmp/anvil-src

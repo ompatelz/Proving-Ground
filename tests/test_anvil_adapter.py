@@ -5,6 +5,7 @@ prove the bridge, not any agent capability."""
 
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -555,3 +556,209 @@ def test_crlf_checkout_is_normalised_so_the_shebang_survives(tmp_path, monkeypat
     for name in ("Dockerfile", ".dockerignore", "anvil_pg_adapter.py"):
         assert b"\r" not in (ctx / name).read_bytes()
     assert (ctx / "anvil_pg_adapter.py").read_bytes().startswith(b"#!/usr/bin/env python3\n")
+
+
+# ---- base image provenance (no silent mismatch) ---------------------------------------------
+
+
+class FakeDocker:
+    """Stands in for the docker CLI: records calls, knows two base images and what gets built."""
+
+    BASES = {
+        "python:3.12-slim": ("sha256:" + "a" * 64, ["L1", "L2"]),
+        "python:3.13-slim": ("sha256:" + "b" * 64, ["M1", "M2", "M3"]),
+    }
+    BUILT = "sha256:" + "c" * 64
+
+    def __init__(self, built_on_top=True, retag=False):
+        self.calls, self.built_on_top, self.retag = [], built_on_top, retag
+        self.tags = {}
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        if args[:2] == ("image", "inspect"):
+            fmt, ref = args[3], args[4]
+            if ref in self.BUILT:
+                return json.dumps(
+                    self.layers_for(self.base_of_build) + ["APP"]
+                    if self.built_on_top
+                    else ["X", "APP"]
+                )
+            ids = {v[0]: v[1] for v in self.BASES.values()}
+            if ref in self.tags:  # a private tag
+                if self.retag:
+                    return "sha256:" + "d" * 64
+                ref = self.tags[ref]
+            if ref in self.BASES:
+                bid, layers = self.BASES[ref]
+            elif ref in ids:
+                bid, layers = ref, ids[ref]
+            else:
+                raise bi.BuildError("docker image inspect failed: no such image")
+            return bid if fmt == "{{.Id}}" else json.dumps(layers)
+        if args[0] == "tag":
+            self.tags[args[2]] = args[1]
+            return ""
+        if args[0] == "build":
+            iid = Path(args[args.index("--iidfile") + 1])
+            ref = args[args.index("--build-arg") + 1].split("=", 1)[1]
+            self.base_of_build = self.tags[ref]
+            iid.write_text(self.BUILT + "\n")  # the tag we ask for is NOT what we report
+            return ""
+        if args[0] == "rmi":
+            return ""
+        raise AssertionError(args)
+
+    def layers_for(self, bid):
+        return next(v[1] for v in self.BASES.values() if v[0] == bid)
+
+
+def _run_build(monkeypatch, tmp_path, base, fake=None):
+    fake = fake or FakeDocker()
+    monkeypatch.setattr(bi, "docker", fake)
+    repo = _git_repo(tmp_path)
+    return bi.build(repo, "t:1", False, base), fake
+
+
+@pytest.mark.parametrize("base", ["python:3.12-slim", "python:3.13-slim"])
+def test_the_requested_base_is_what_the_build_uses_and_what_is_recorded(
+    monkeypatch, tmp_path, base
+):
+    out, fake = _run_build(monkeypatch, tmp_path, base)
+    bid = FakeDocker.BASES[base][0]
+    build = next(c for c in fake.calls if c[0] == "build")
+    ref = build[build.index("--build-arg") + 1].split("=", 1)[1]
+    assert fake.tags[ref] == bid  # BASE_IMAGE is a private tag of exactly this base's id
+    assert f"pg.anvil.base_image_id={bid}" in build
+    assert out["base_image"] == base and out["base_image_id"] == bid
+    assert out["image_id"] == FakeDocker.BUILT  # from --iidfile, not from the mutable tag
+    assert "--iidfile" in build and "--pull=false" in build
+
+
+def test_different_bases_give_different_build_args(monkeypatch, tmp_path):
+    a, fa = _run_build(monkeypatch, tmp_path / "a", "python:3.12-slim")
+    b, fb = _run_build(monkeypatch, tmp_path / "b", "python:3.13-slim")
+    ba = next(c for c in fa.calls if c[0] == "build")
+    bb = next(c for c in fb.calls if c[0] == "build")
+    assert ba[ba.index("--build-arg") + 1] != bb[bb.index("--build-arg") + 1]
+    assert a["base_image_id"] != b["base_image_id"]
+
+
+def test_mismatched_layers_or_a_moved_base_tag_fail_the_build(monkeypatch, tmp_path):
+    with pytest.raises(bi.BuildError, match="requested base"):
+        _run_build(monkeypatch, tmp_path / "a", "python:3.12-slim", FakeDocker(built_on_top=False))
+    with pytest.raises(bi.BuildError, match="changed during"):
+        _run_build(monkeypatch, tmp_path / "b", "python:3.12-slim", FakeDocker(retag=True))
+
+
+@pytest.mark.parametrize("base", ["-x", "a b", "", "x;y", "a" * 300])
+def test_invalid_base_references_refused_before_docker_is_touched(monkeypatch, tmp_path, base):
+    fake = FakeDocker()
+    monkeypatch.setattr(bi, "docker", fake)
+    with pytest.raises(bi.BuildError):
+        bi.build(_git_repo(tmp_path), "t:1", False, base)
+    assert fake.calls == []
+
+
+def test_missing_local_base_fails_instead_of_pulling(monkeypatch, tmp_path):
+    with pytest.raises(bi.BuildError):
+        _run_build(monkeypatch, tmp_path, "python:9.9-nope")
+
+
+def test_dockerfile_takes_the_base_as_an_arg():
+    text = (ADIR / "Dockerfile").read_text()
+    assert "ARG BASE_IMAGE=" in text and "FROM ${BASE_IMAGE}" in text
+    assert text.count("FROM ") == 1
+
+
+# ---- symlink / source boundary (real symlinks; Windows skips privilege-only cases) ---------
+
+FAKE_SECRET = b"FAKE-SECRET-DO-NOT-COPY"
+
+
+def _link(link: Path, target: Path):
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        pytest.skip("creating symlinks is not permitted here")
+
+
+def _outside(tmp_path):
+    out = tmp_path / "outside"
+    out.mkdir()
+    (out / "secret.txt").write_bytes(FAKE_SECRET)
+    (out / "__init__.py").write_bytes(FAKE_SECRET)
+    return out
+
+
+def _context_holds_secret(ctx: Path) -> bool:
+    return any(FAKE_SECRET in p.read_bytes() for p in ctx.rglob("*") if p.is_file())
+
+
+def _commit(repo):
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "x"],
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_git_tracked_symlink_to_outside_secret_is_refused(tmp_path):
+    outside = _outside(tmp_path)
+    repo = _git_repo(tmp_path)
+    (repo / "README.md").unlink()
+    _link(repo / "README.md", outside / "secret.txt")
+    _commit(repo)  # git now stores README.md as a symlink (mode 120000)
+    with pytest.raises(bi.BuildError, match="symlink"):
+        bi.tracked_package_files(repo)
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    with pytest.raises(bi.BuildError):
+        bi.assemble(repo, ["README.md", "pyproject.toml", "src/anvil/__init__.py"], ctx, {})
+    assert not _context_holds_secret(ctx)
+
+
+def test_symlinked_parent_directory_is_refused_and_never_read(tmp_path):
+    outside = _outside(tmp_path)
+    repo = _git_repo(tmp_path)  # tracked as the real src/anvil/__init__.py
+    names = bi.tracked_package_files(repo)
+    shutil.rmtree(repo / "src" / "anvil")
+    _link(repo / "src" / "anvil", outside)  # same names now resolve outside the checkout
+    with pytest.raises(bi.BuildError, match="symlink|outside"):
+        bi.tracked_package_files(repo)
+    with pytest.raises(bi.BuildError):
+        bi.source_sha256(repo, names)
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    with pytest.raises(bi.BuildError):
+        bi.assemble(repo, names, ctx, {})  # boundary is re-checked during assembly
+    assert not _context_holds_secret(ctx)
+
+
+def test_file_swapped_for_a_symlink_after_selection_is_caught_at_copy_time(tmp_path):
+    outside = _outside(tmp_path)
+    repo = _git_repo(tmp_path)
+    names = bi.tracked_package_files(repo)  # passes: everything is a regular file right now
+    (repo / "pyproject.toml").unlink()
+    _link(repo / "pyproject.toml", outside / "secret.txt")
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    with pytest.raises(bi.BuildError):
+        bi.assemble(repo, names, ctx, {})
+    assert not _context_holds_secret(ctx)
+
+
+def test_resolved_path_outside_root_is_refused_even_without_link_flags(tmp_path, monkeypatch):
+    outside = _outside(tmp_path)
+    repo = _git_repo(tmp_path)
+    monkeypatch.setattr(bi, "_is_link", lambda path: False)  # simulate a link the lstat checks miss
+    (repo / "README.md").unlink()
+    _link(repo / "README.md", outside / "secret.txt")
+    with pytest.raises(bi.BuildError, match="outside"):
+        bi.read_source(repo, "README.md")
+
+
+def test_plain_repo_still_reads_fine(tmp_path):
+    repo = _git_repo(tmp_path)
+    assert bi.read_source(repo, "README.md") == (repo / "README.md").read_bytes()

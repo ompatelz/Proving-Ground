@@ -32,7 +32,19 @@ recorded) and secret-looking tracked files, copies only tracked `src/anvil/**`, 
 `README.md`, runs `pip install` of that package inside the image, and writes a **new** manifest
 (never overwrites): Anvil revision, `source_sha256`, model mode, `image_id`, base image id and
 wrapper hash. The image id cannot be inside the image it names, so take it from the manifest or
-`docker image inspect`. Register the agent with the immutable id, not a tag:
+`docker image inspect`.
+
+**Source boundary.** Every selected file is checked before reading, hashing and again when copied:
+git-tracked symlinks (mode 120000), a symlink or Windows reparse point anywhere on the path
+(including a parent directory), anything resolving outside the explicit source root and anything
+that is not a regular file is refused, and files are opened with `O_NOFOLLOW` where available. Only
+package files are copied into the temporary context, so a link cannot pull in outside bytes.
+
+**Base image.** `--base-image` (default `python:3.12-slim`, never pulled) is resolved to its local
+image id; that exact id is given a private tag and passed as `--build-arg BASE_IMAGE=...` to the
+Dockerfile's `ARG BASE_IMAGE`/`FROM ${BASE_IMAGE}`. After the build the tag must still point at the
+same id, and the built image's layers must start with the base's layers, otherwise the build fails.
+The manifest's `image_id` is read from `docker build --iidfile`, not from the mutable output tag. Register the agent with the immutable id, not a tag:
 
 ```json
 {"name": "anvil-mock", "version": "1", "adapter": "anvil", "image": "sha256:<image_id>",
@@ -76,9 +88,14 @@ checks uid, read-only root, no network and the absence of a provider key inside 
 
 * Anvil `28059af9e727b59d4487c93ea4daec97689d303b`, clean tree, `source_sha256`
   `ae9320eb…b48ad`, model mode `mock/scripted-v1`, base `python:3.12-slim`
-  (`sha256:5b5fe805…c15016`), image `sha256:74080fd4…8f157`, wrapper `7d2d1297…963ee`.
-* `pytest tests/test_anvil_adapter.py`: 57 passed, 1 skipped (symlink creation not permitted on
-  this Windows account).
+  (`sha256:5b5fe805…c15016`), image `sha256:15a0e51c…b097` (rebuilt after the base/symlink fixes),
+  wrapper `7d2d1297…963ee`.
+* `pytest tests/test_anvil_adapter.py`: Windows 69 passed, 5 skipped (symlink creation is not
+  permitted for this account); in a Linux container (`python:3.12-slim`, root) all real-symlink
+  tests ran: 71 passed, 3 skipped (the Docker smoke, no image there). Linux CI runs the symlink
+  tests too.
+* The Docker smoke and live platform run below were done with the first build; the smoke tests
+  were re-run on the rebuilt image, the 4-task live run was not repeated (wrapper unchanged).
 * Live platform run (own Postgres, API, worker, real Docker, synthetic suite, 1 seed, 4 tasks, run
   `dc6b6c91…`): 4 trials `scored`, `resolved=0`, empty patch, scorer cases `test_f2p` failed and
   `test_p2p` passed, failure tag `tests_failed` (heuristic, uncalibrated), trajectory starts with
