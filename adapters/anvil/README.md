@@ -40,6 +40,12 @@ git-tracked symlinks (mode 120000), a symlink or Windows reparse point anywhere 
 that is not a regular file is refused, and files are opened with `O_NOFOLLOW` where available. Only
 package files are copied into the temporary context, so a link cannot pull in outside bytes.
 
+**Hash equals bytes.** Each selected file is read once into a snapshot; `source_sha256` is computed
+from that snapshot and the same bytes are written to the context, which is re-hashed before Docker
+runs (mismatch = build refused). The Anvil `HEAD` and package dirtiness are re-checked after the
+read; if they moved, the build fails instead of recording a mixed state. `source_dirty` is the
+state at the start and is only accepted with `--allow-dirty`.
+
 **Base image.** `--base-image` (default `python:3.12-slim`, never pulled) is resolved to its local
 image id; that exact id is given a private tag and passed as `--build-arg BASE_IMAGE=...` to the
 Dockerfile's `ARG BASE_IMAGE`/`FROM ${BASE_IMAGE}`. After the build the tag must still point at the
@@ -88,12 +94,17 @@ checks uid, read-only root, no network and the absence of a provider key inside 
 
 * Anvil `28059af9e727b59d4487c93ea4daec97689d303b`, clean tree, `source_sha256`
   `ae9320eb…b48ad`, model mode `mock/scripted-v1`, base `python:3.12-slim`
-  (`sha256:5b5fe805…c15016`), image `sha256:15a0e51c…b097` (rebuilt after the base/symlink fixes),
+  (`sha256:5b5fe805…c15016`), image `sha256:c02c87c1…2a08` (latest rebuild; same `source_sha256`),
   wrapper `7d2d1297…963ee`.
-* `pytest tests/test_anvil_adapter.py`: Windows 69 passed, 5 skipped (symlink creation is not
-  permitted for this account); in a Linux container (`python:3.12-slim`, root) all real-symlink
-  tests ran: 71 passed, 3 skipped (the Docker smoke, no image there). Linux CI runs the symlink
-  tests too.
+* `pytest tests/test_anvil_adapter.py`: Windows 73 passed, 5 skipped (symlink creation is not
+  permitted for this account). On Linux the symlink tests raise instead of skipping when a symlink
+  cannot be created, so a Linux CI run cannot silently skip them. Focused Linux evidence (container,
+  `python:3.12-slim`, root; the 3 skips are the Docker smoke, which needs the local image):
+
+  ```sh
+  docker run --rm -v "$PWD:/src:ro" python:3.12-slim bash -c 'apt-get update -qq; apt-get install -y -qq git;     cp -r /src /work && cd /work && pip install -q pytest httpx fastapi "psycopg[binary,pool]" uvicorn;     PYTHONPATH=src python -m pytest tests/test_anvil_adapter.py -q -rs'
+  # 75 passed, 3 skipped
+  ```
 * The Docker smoke and live platform run below were done with the first build; the smoke tests
   were re-run on the rebuilt image, the 4-task live run was not repeated (wrapper unchanged).
 * Live platform run (own Postgres, API, worker, real Docker, synthetic suite, 1 seed, 4 tasks, run

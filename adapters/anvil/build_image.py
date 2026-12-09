@@ -92,28 +92,53 @@ def tracked_package_files(src: Path) -> list[str]:
     return sorted(names)
 
 
-def source_sha256(src: Path, names: list[str]) -> str:
+def snapshot(src: Path, names: list[str]) -> dict[str, bytes]:
+    """Read every selected file exactly once. The hash and the copy both come from these bytes,
+    so a concurrent edit of the working tree can never make them disagree."""
+    return {name: read_source(src, name) for name in names}
+
+
+def digest_of(files: dict[str, bytes]) -> str:
     h = hashlib.sha256()
-    for name in names:
-        h.update(name.encode() + b"\0" + hashlib.sha256(read_source(src, name)).digest())
+    for name in sorted(files):
+        h.update(name.encode() + b"\0" + hashlib.sha256(files[name]).digest())
     return h.hexdigest()
+
+
+def source_sha256(src: Path, names: list[str]) -> str:
+    return digest_of(snapshot(src, names))
 
 
 def normalise_lf(data: bytes) -> bytes:
     return data.replace(CRLF, b"\n")
 
 
-def assemble(src: Path, names: list[str], context: Path, provenance: dict[str, object]) -> None:
+def assemble(
+    src: Path,
+    names: list[str],
+    context: Path,
+    provenance: dict[str, object],
+    files: dict[str, bytes] | None = None,
+) -> None:
+    """Write the context. With `files` (a snapshot) the exact hashed bytes are copied; without it
+    each file is read now, with the link and boundary checks."""
     for name in names:
         dest = context / "anvil-src" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(read_source(src, name))  # boundary re-checked at copy time
+        dest.write_bytes(files[name] if files is not None else read_source(src, name))
     for name in ("Dockerfile", ".dockerignore", "anvil_pg_adapter.py"):
         # LF only: with core.autocrlf a checkout has CRLF and the shebang would break in Linux.
         (context / name).write_bytes(normalise_lf((HERE / name).read_bytes()))
     (context / "provenance.json").write_text(
         json.dumps(provenance, sort_keys=True), encoding="utf-8"
     )
+
+
+def verify_context(context: Path, names: list[str], digest: str) -> None:
+    """The bytes Docker will see must hash to the reported source_sha256."""
+    copied = {n: (context / "anvil-src" / n).read_bytes() for n in names}
+    if digest_of(copied) != digest:
+        raise BuildError("build context does not match the recorded source hash")
 
 
 def docker(*args: str) -> str:
@@ -164,7 +189,13 @@ def build(src: Path, tag: str, allow_dirty: bool, base: str) -> dict[str, object
         docker("image", "inspect", "--format", "{{json .RootFS.Layers}}", base_id)
     )
     names = tracked_package_files(src)
-    digest = source_sha256(src, names)
+    files = snapshot(src, names)
+    digest = digest_of(files)
+    if (
+        git(src, "rev-parse", "HEAD").strip() != revision
+        or bool(git(src, "status", "--porcelain", "--", *PACKAGE_PATHS).strip()) != dirty
+    ):
+        raise BuildError("Anvil checkout changed while it was being read; retry on a quiet tree")
     wrapper = hashlib.sha256(normalise_lf((HERE / "anvil_pg_adapter.py").read_bytes())).hexdigest()
     provenance = {
         "anvil_revision": revision,
@@ -180,7 +211,8 @@ def build(src: Path, tag: str, allow_dirty: bool, base: str) -> dict[str, object
         context = Path(tmp) / "context"
         context.mkdir()
         iidfile = Path(tmp) / "image.iid"  # beside, not inside, the Docker context
-        assemble(src, names, context, provenance)
+        assemble(src, names, context, provenance, files)
+        verify_context(context, names, digest)
         docker("tag", base_id, base_ref)
         try:
             docker(*build_args(context, tag, base_ref, base_id, revision, digest, iidfile))

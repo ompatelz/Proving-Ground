@@ -158,7 +158,9 @@ def test_scan_rejects_symlink(tmp_path):
     try:
         (ws / "link").symlink_to(tmp_path)
     except OSError:
-        pytest.skip("symlinks not permitted")
+        if sys.platform != "win32":
+            raise
+        pytest.skip("symlinks not permitted for this Windows account")
     with pytest.raises(ad.Refusal):
         ad.scan_workspace(ws, files, {"solution.py"})
 
@@ -680,7 +682,9 @@ def _link(link: Path, target: Path):
     try:
         link.symlink_to(target, target_is_directory=target.is_dir())
     except OSError:
-        pytest.skip("creating symlinks is not permitted here")
+        if sys.platform != "win32":  # Linux/macOS CI must exercise these, never skip them
+            raise
+        pytest.skip("creating symlinks is not permitted for this Windows account")
 
 
 def _outside(tmp_path):
@@ -762,3 +766,88 @@ def test_resolved_path_outside_root_is_refused_even_without_link_flags(tmp_path,
 def test_plain_repo_still_reads_fine(tmp_path):
     repo = _git_repo(tmp_path)
     assert bi.read_source(repo, "README.md") == (repo / "README.md").read_bytes()
+
+
+# ---- provenance: the recorded hash describes the bytes that were copied -----------------------
+
+
+def test_edit_between_hash_and_copy_cannot_split_hash_from_image_bytes(tmp_path):
+    repo = _git_repo(tmp_path)
+    names = bi.tracked_package_files(repo)
+    files = bi.snapshot(repo, names)
+    digest = bi.digest_of(files)
+    (repo / "src" / "anvil" / "__init__.py").write_bytes(b"x = 'edited concurrently'\n")
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    bi.assemble(repo, names, ctx, {}, files)  # copies the hashed snapshot, not the live file
+    bi.verify_context(ctx, names, digest)
+    assert (ctx / "anvil-src/src/anvil/__init__.py").read_bytes() != b"x = 'edited concurrently'\n"
+    # the old behaviour (re-reading live files at copy time) is detected, never silently recorded
+    ctx2 = tmp_path / "ctx2"
+    ctx2.mkdir()
+    bi.assemble(repo, names, ctx2, {})
+    with pytest.raises(bi.BuildError, match="does not match"):
+        bi.verify_context(ctx2, names, digest)
+
+
+def _edit_after_snapshot(monkeypatch, repo, commit=False):
+    real = bi.snapshot
+
+    def snap(src, names):
+        out = real(src, names)
+        (repo / "src" / "anvil" / "__init__.py").write_bytes(b"x = 'changed after read'\n")
+        if commit:
+            _commit(repo)
+        return out
+
+    monkeypatch.setattr(bi, "snapshot", snap)
+
+
+def test_checkout_changing_during_the_read_fails_the_build(monkeypatch, tmp_path):
+    monkeypatch.setattr(bi, "docker", FakeDocker())
+    repo = _git_repo(tmp_path / "a")
+    _edit_after_snapshot(monkeypatch, repo)  # clean tree becomes dirty mid-build
+    with pytest.raises(bi.BuildError, match="changed while"):
+        bi.build(repo, "t:1", False, "python:3.12-slim")
+    repo2 = _git_repo(tmp_path / "b")
+    _edit_after_snapshot(monkeypatch, repo2, commit=True)  # HEAD moves mid-build
+    with pytest.raises(bi.BuildError, match="changed while"):
+        bi.build(repo2, "t:1", False, "python:3.12-slim")
+
+
+def test_manifest_hash_is_of_the_copied_bytes_for_a_declared_dirty_build(monkeypatch, tmp_path):
+    fake = FakeDocker()
+    monkeypatch.setattr(bi, "docker", fake)
+    repo = _git_repo(tmp_path)
+    (repo / "src" / "anvil" / "__init__.py").write_bytes(b"x = 'dirty but declared'\n")
+    seen = {}
+    real_assemble = bi.assemble
+
+    def spy(src, names, context, provenance, files=None):
+        real_assemble(src, names, context, provenance, files)
+        seen["copied"] = {n: (context / "anvil-src" / n).read_bytes() for n in names}
+        # a late edit of the live file (still dirty, so git state looks unchanged)
+        (repo / "src" / "anvil" / "__init__.py").write_bytes(b"x = 'edited after copy'\n")
+
+    monkeypatch.setattr(bi, "assemble", spy)
+    out = bi.build(repo, "t:1", True, "python:3.12-slim")
+    assert out["source_dirty"] is True
+    assert out["source_sha256"] == bi.digest_of(seen["copied"])
+    assert seen["copied"]["src/anvil/__init__.py"] == b"x = 'dirty but declared'\n"
+    live = bi.source_sha256(repo, sorted(seen["copied"]))
+    assert out["source_sha256"] != live  # the live tree moved on; the manifest did not follow it
+
+
+def test_a_context_that_differs_from_the_hash_is_never_built(monkeypatch, tmp_path):
+    fake = FakeDocker()
+    monkeypatch.setattr(bi, "docker", fake)
+    real_assemble = bi.assemble
+
+    def corrupt(src, names, context, provenance, files=None):
+        real_assemble(src, names, context, provenance, files)
+        (context / "anvil-src" / "README.md").write_bytes(b"tampered")
+
+    monkeypatch.setattr(bi, "assemble", corrupt)
+    with pytest.raises(bi.BuildError, match="does not match"):
+        bi.build(_git_repo(tmp_path), "t:1", False, "python:3.12-slim")
+    assert not any(c[0] == "build" for c in fake.calls)
