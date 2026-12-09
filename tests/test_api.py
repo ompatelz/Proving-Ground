@@ -300,6 +300,16 @@ def test_lists_trials_events_and_auth(api, pool):
         and stream.count("event: trial_finished") == 12
         and "event: end" in stream
     )
+    flake = api.get(f"/v1/runs/{run['run_id']}/flakiness").json()
+    assert flake["consistency"]["schema"] == "pg-consistency/1"
+    assert flake["latency_ms"]["n"] == 12 and flake["latency_ms"]["p50"] is not None
+    assert api.get("/v1/runs/nope/flakiness").status_code == 404
+    assert (
+        api.get(f"/v1/runs/{run['run_id']}/flakiness", params={"confidence": 1}).status_code == 422
+    )
+    unresolved = next(t for t in trials if not t["resolved"])
+    detail = api.get(f"/v1/trials/{unresolved['trial_id']}").json()
+    assert detail["analysis_tags"]["heuristics_version"].startswith("failure-heuristics")
     anon = httpx.Client(base_url=str(api.base_url))
     assert anon.get("/v1/runs").status_code == 401
     ro = httpx.Client(base_url=str(api.base_url), headers={"Authorization": f"Bearer {R}"})

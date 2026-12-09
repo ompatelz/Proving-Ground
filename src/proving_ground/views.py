@@ -42,6 +42,18 @@ def failure_tags(status: str, resolved: bool | None) -> list[dict[str, Any]]:
     ]
 
 
+def _analysis_tags(status: str, resolved: bool | None) -> dict[str, Any] | None:
+    """Rule-based hypotheses from proving_ground.analysis; platform traces carry no tool-call
+    events yet, so only status-derived tags can fire (they are not calibrated judgments)."""
+    if status not in AGENT_SIDE:
+        return None
+    try:
+        from proving_ground.analysis import tag_trajectory
+    except ImportError:
+        return None
+    return tag_trajectory({"status": status, "resolved": resolved, "events": []})
+
+
 def list_runs(conn: Conn, limit: int, offset: int) -> list[dict[str, Any]]:
     ids = conn.execute(
         "SELECT run_id FROM runs ORDER BY created_at DESC, run_id LIMIT %s OFFSET %s",
@@ -176,6 +188,7 @@ def trial_detail(conn: Conn, trial_id: str) -> dict[str, Any]:
         },
         "trajectory": trajectory,
         "failure_tags": failure_tags(t["status"], res["resolved"] if res else None),
+        "analysis_tags": _analysis_tags(t["status"], res["resolved"] if res else None),
         "patch": patch,
         "provenance": prov,
         "artifacts": [

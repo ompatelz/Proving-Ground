@@ -170,6 +170,12 @@ def create_app(
         with pool.connection() as conn:
             return views.results_export(conn, run_id)
 
+    @app.get("/v1/runs/{run_id}/flakiness", dependencies=[Depends(reader)])
+    def flakiness(run_id: str, confidence: float = Query(0.95, gt=0, lt=1)) -> dict[str, Any]:
+        with pool.connection() as conn:
+            registry.run_view(conn, run_id)  # 404 for unknown runs
+            return _plain(comparisons.flakiness_view(conn, run_id, confidence))
+
     @app.get("/v1/trials/{trial_id}", dependencies=[Depends(reader)])
     def get_trial(trial_id: str) -> dict[str, Any]:
         with pool.connection() as conn:
