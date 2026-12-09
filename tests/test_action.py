@@ -203,7 +203,7 @@ def test_evaluate_flow_against_test_double():
         "http://localhost:1",
         "ftp://example.com",
         "https://exa mple.com",
-        "https://example.com\evil",
+        "https://example.com\\evil",
         "https://",
         "https://example.com:notaport",
     ],
