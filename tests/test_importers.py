@@ -327,7 +327,7 @@ def test_dump_load_roundtrip_and_tamper(tmp_path: Path) -> None:
         load_suite(text.replace("Synthetic issue 1", "Synthetic issue X").encode())
     with pytest.raises(ImportError_):
         load_suite(b'{"schema": "pg-suite/1", "schema": "pg-suite/1"}')
-    with pytest.raises(ImportError_, match="unsupported"):
+    with pytest.raises(ImportError_):
         load_suite(b'{"schema": "pg-suite/2"}')
     with pytest.raises(ImportError_, match="object"):
         load_suite(b"[]")

@@ -11,7 +11,7 @@ they never fetch, clone, check out, apply patches, run setup steps or run tests.
 |---|---|
 | `import_swebench(path_or_bytes, *, suite_id, suite_version, source, limits, selection=None, fmt=None, on_invalid="error", allow_unreviewed_terms=False, extra_fields=(), read_limits=None)` | Pinned local SWE-bench `.json` (array) / `.jsonl` -> `pg-suite/1` dict |
 | `import_custom_suite(path_or_bytes, *, suite_id, suite_version, source, limits, selection=None, on_invalid="error", allow_unreviewed_terms=False, read_limits=None)` | `pg-custom-suite/1` JSON -> `pg-suite/1` dict |
-| `verify_suite(suite)` / `dump_suite(suite)` / `load_suite(path_or_bytes)` | Recompute both hashes and structure; raise `ImportError_` on any mutation. Store `suite_hash` as the suite identity (F1) |
+| `verify_suite(suite)` / `dump_suite(suite)` / `load_suite(path_or_bytes)` | Validate the full normalized structure **and** recompute both hashes; raise `ImportError_` (only) on any failure. Store `suite_hash` as the suite identity (F1) |
 | `agent_view(task)` | The only fields an agent may see: `task_id`, `repo`, `base_commit`, `issue_text` |
 | `seeded_pick(ids, n, seed)`, `decode_tests_field(value)` | Selection and test-list decoding primitives |
 | `SourceInfo`, `TermsReview`, `TaskLimits`, `SelectionSpec`, `ReadLimits` | Frozen, validated input contracts |
@@ -116,6 +116,32 @@ always fail.
   fixtures in `tests/` are tiny synthetic rows (repository `example/synthetic-lib`). To import real
   data: download it yourself at a pinned revision, record the revision and your terms review in
   `SourceInfo`, and set `expected_sha256` so the bytes are pinned.
+
+## Verification, and what it does not prove
+
+`verify_suite` / `load_suite` / `dump_suite` do two independent things, structure first:
+
+1. **Structural validation** of the whole `pg-suite/1` dict, not relying on any hash: exact field
+   sets at every level (suite, provenance, source, terms review, selection, exclusions, task,
+   environment, scoring, controls, limits); types (bool is not an int; non-finite numbers
+   rejected); `schema`/`importer_version`/`kind`; safe task ids, `owner/name` repos, 40-hex
+   commits; text bounds, NUL/surrogate rejection; test lists non-empty/unique/disjoint; every path
+   in patches and custom `test_files` safe; custom image digest pinning; kind-specific rules
+   (e.g. SWE-bench has no scoring command/image, custom has no `test_patch`); `limits` validated as
+   `TaskLimits`; undeclared `extra` keys rejected; counts and selection consistency (sorted unique
+   `included_ids` equal to the task ids, unique sorted exclusions disjoint from inclusions,
+   `included + excluded == source.record_count`, `method` vs `sample_size`, include-list and
+   exclusion-reason consistency, bounded sizes). Wrong types or non-mapping input produce
+   `ImportError_`, never `TypeError`/`KeyError`. The importers run the same check on their own
+   output.
+2. **Hash recomputation** of `tasks_hash` and `suite_hash`.
+
+**Hashes are unkeyed, so they prove internal consistency, not authenticity or origin**: anyone can
+edit a suite and recompute both. A malformed suite with correct hashes is rejected by (1); a
+well-formed but edited suite with recomputed hashes *passes* (tested). Authenticity therefore
+comes only from the store comparing `suite_hash` with the value it recorded from a trusted import
+(or a signature added at that layer); never accept a loaded suite on hash validity alone.
+`agent_view` still exposes only `task_id`, `repo`, `base_commit` and `issue_text`.
 
 ## Determinism and immutability
 

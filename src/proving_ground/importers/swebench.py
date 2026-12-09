@@ -28,6 +28,7 @@ from proving_ground.importers._common import (
     read_records,
     select,
 )
+from proving_ground.importers.suite import verify_suite
 
 SWEBENCH_FIELDS = (
     "repo",
@@ -180,7 +181,7 @@ def import_swebench(
                 raise ImportError_(f"record {i} ({label}): {exc}") from exc
             invalid[label] = str(exc)
     included, excluded = select(sorted(valid), spec, invalid, sorted(all_ids))
-    return build_suite(
+    suite = build_suite(
         kind="swebench",
         suite_id=suite_id,
         suite_version=suite_version,
@@ -196,6 +197,8 @@ def import_swebench(
             "extra_fields": list(extra_fields),
         },
     )
+    verify_suite(suite)  # importer output must satisfy the same contract loaders enforce
+    return suite
 
 
 def decode_tests_field(value: str | list[str]) -> list[str]:

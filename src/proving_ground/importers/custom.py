@@ -27,6 +27,7 @@ from proving_ground.importers._common import (
     read_records,
     select,
 )
+from proving_ground.importers.suite import verify_suite
 
 CUSTOM_SCHEMA = "pg-custom-suite/1"
 TASK_KEYS = {"task_id", "repo", "base_commit", "issue_text", "environment", "scoring", "tags"}
@@ -150,8 +151,18 @@ def import_custom_suite(
                 raise ImportError_(f"task {i} ({label}): {exc}") from exc
             invalid[label] = str(exc)
     included, excluded = select(sorted(valid), spec, invalid, sorted(all_ids))
-    return build_suite(
-        kind="custom", suite_id=suite_id, suite_version=suite_version, source=source, raw=raw,
-        n_records=len(records), spec=spec, tasks=[valid[t] for t in included],
-        excluded=excluded, ignored_fields=[], extra_provenance={"input_schema": CUSTOM_SCHEMA},
-    )  # fmt: skip
+    suite = build_suite(
+        kind="custom",
+        suite_id=suite_id,
+        suite_version=suite_version,
+        source=source,
+        raw=raw,
+        n_records=len(records),
+        spec=spec,
+        tasks=[valid[t] for t in included],
+        excluded=excluded,
+        ignored_fields=[],
+        extra_provenance={"input_schema": CUSTOM_SCHEMA},
+    )
+    verify_suite(suite)  # importer output must satisfy the contract loaders enforce
+    return suite
