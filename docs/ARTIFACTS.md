@@ -1,7 +1,7 @@
 # Artifact lifecycle (F13)
 
-Status: implemented and tested against real PostgreSQL (`tests/test_artifact_lifecycle.py`); not wired into
-the API/worker yet (see "Integration contract"). Nothing here has been run against a paid provider.
+Status: implemented, wired into the API/views and tested end to end against real PostgreSQL
+(`tests/test_artifact_lifecycle.py`, `tests/test_artifact_api.py`). Nothing here has been run against a paid provider.
 
 ## Decision: payloads stay in PostgreSQL `bytea` (bounded v1)
 
@@ -23,9 +23,21 @@ tombstone model (hash and size kept, payload gone) already matches it.
 | trigger `artifacts_guard` | DELETE is always refused. UPDATE is refused except the exact `stored -> pruned` transition (content removed, every identifying column unchanged) while `pg.artifact_lifecycle='prune'` is set by `execute_prune` in the same transaction. |
 | two partial indexes | retention scans are bounded index range scans over `state='stored'` rows. |
 
-Over quota never fails a trial: the artifact row is stored metadata-only (`quota_dropped`) with the **true**
-sha256 and size plus a tombstone (`quota:artifact_bytes|trial_bytes|run_bytes|total_bytes`). `patch` and
-`score` are essential evidence: counted, never dropped (bounded by the worker's 1 MB per artifact).
+### Quota and loss policy (every kind is bounded)
+
+No artifact kind is exempt: `max_total_bytes` is a hard upper bound on live payload bytes in the table
+(the counters are exact, updated in the same transaction as the insert; `usage_drift` audits them).
+Over quota never fails a trial's completion. The artifact row is stored metadata-only
+(`state='quota_dropped'`, `content` NULL) with the **true** sha256 and size, an append-only tombstone
+(`quota:artifact_bytes|trial_bytes|run_bytes|total_bytes`) and an `artifact_quota_dropped` event in the run's
+event stream (`kind`, `attempt_no`, `size`, `sha256`, `reason`, `essential`). So the loss is explicit:
+reads answer **410 Gone** with that metadata, trial detail lists each artifact with `state`/`available`, and
+`missing_evidence(conn, trial_id)` lists what is gone.
+`patch` and `score` are *essential evidence*. They are held to the same hard limits, but every other kind may
+only fill 7/8 of the trial, run and total limits, so 1/8 headroom is reserved for essential kinds: logs and
+traces cannot crowd out a patch or score. When even that headroom is exhausted the essential artifact is
+dropped like any other and shows up as `essential: true` in the 410 body and the event; a result with a
+missing patch or score is still recorded, and consumers must treat it as "evidence missing", not as empty.
 Lowering a quota does not prune what already exists. Immutable: `results`, `trials`, provenance and
 comparisons are never touched; all references by sha256/size stay valid after pruning.
 
@@ -62,29 +74,23 @@ deterministic for a database state and returns a `digest`; `execute_prune(..., c
 it never waits on writers or readers and two pruners never process the same row. A run with nothing eligible
 writes no audit row. Reads never prune, expire or rewrite anything.
 
-## Integration contract for the platform (not done here: api.py, worker.py, views.py are not mine)
+## Integration (done in this PR; the platform owner agreed to these exact edits)
 
-1. **Required before pruning or quotas are enabled in production**: two existing readers assume `content` is
-   never NULL and raise `TypeError` today (reproduced with a pruned `patch`):
-   `views.trial_detail` (`json.loads(bytes(arts["patch"]["content"]))`) and the artifact endpoint in `api.py`
-   (`bytes(row["content"])`). Use `read_artifact`; return **410 Gone** with `state`, `sha256`, `size`, `reason`
-   when `content is None`, and have `trial_detail` skip/mark the patch diff when its payload is gone.
-   With the default policy only `agent_log`/`trace` are prunable and `patch`/`score` are never dropped, so
-   this only bites if someone passes `allow_essential=True`, but a `quota_dropped` custom kind will also hit
-   the endpoint.
-2. Suggested endpoints (all use the existing bearer dependencies; map `LifecycleError` 422, `NotAuthorized` 403,
-   `PlanChanged` 409):
-   `GET /v1/artifacts/usage?run_id=` (reader), `PUT /v1/artifacts/quota` (writer),
-   `POST /v1/artifacts/prune/preview` (reader or writer; read-only) and `POST /v1/artifacts/prune` (writer,
-   body carries `cutoff`, `kinds`, `reason` and the preview `digest`). Build `Actor("api", can_write=True)` only
-   inside the writer dependency.
-3. The worker needs no change: `leases.complete` inserts artifacts exactly as before; the trigger enforces
-   quotas and never fails the completion.
-4. Run the migration as usual (`migrate`); the backfill scans `artifacts` once.
+- `api.py`: the artifact endpoint delegates to `artifact_api.artifact_http_response` (200 bytes, 410 JSON
+  metadata, 404 never existed) and `create_app` ends with `artifact_api.register(app, pool, reader, writer)`.
+- `views.trial_detail`: tolerates NULL `patch`/`trace` payloads (empty diff/trajectory) and reports `state`
+  and `available` per artifact. These were the only readers of `artifacts.content`.
+- New endpoints, authorization from the existing bearer tokens (`LifecycleError` 422, `NotAuthorized` 403,
+  `PlanChanged` 409): `GET /v1/artifacts/usage?run_id=&trial_id=` (read), `PUT /v1/artifacts/quota` (write),
+  `POST /v1/artifacts/prune/preview` (read, dry run) and `POST /v1/artifacts/prune` (write; body `cutoff`
+  ISO-8601 with timezone, `kinds`, `run_id`, `limit`, `allow_essential`, `reason`, optional preview `digest`).
+- The worker and `leases.complete` are unchanged: the trigger enforces quotas without failing completion.
+- Do not enable migration 0010 anywhere without the `api.py`/`views.py` changes: quota drops happen
+  automatically, not only on explicit prune.
 
 ## Tests (real PostgreSQL)
 
-Guard and flag behaviour, hash/size admission, strict policy types, authorization, quota degrade without
+Guard and flag behaviour, hash/size admission, patch/score held to every quota (single, concurrent, counters exact), 7/8 headroom, loss events, HTTP 410/404/200 and trial-detail behaviour with dropped and pruned payloads, endpoint authorization and validation, strict policy types, authorization, quota degrade without
 failing results, 12 concurrent completions across two runs never exceeding trial/run/total limits with
 counters equal to real sums, dry run read-only and deterministic with an exact cutoff, execution with
 tombstones/audit and untouched results and trials, idempotent re-run, batching and run scope, 3 readers x

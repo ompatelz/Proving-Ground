@@ -19,7 +19,10 @@ from proving_ground.sandbox import SECRET_RE
 
 KIND_RE = re.compile(r"^[a-z_]{1,32}$")
 ACTOR_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,64}$")
-ESSENTIAL_KINDS = ("patch", "score")  # must match pg_artifact_admit(); counted, never quota-dropped
+ESSENTIAL_KINDS = (
+    "patch",
+    "score",
+)  # must match pg_artifact_admit(): 1/8 quota headroom, same hard limits
 DEFAULT_PRUNE_KINDS = ("agent_log", "trace")
 MAX_BATCH = 10_000
 MAX_KINDS = 16
@@ -362,6 +365,10 @@ class ArtifactRead:
     content: bytes | None
     reason: str | None  # tombstone reason when the payload is gone
 
+    @property
+    def essential(self) -> bool:
+        return self.kind in ESSENTIAL_KINDS
+
 
 def read_artifact(conn: Conn, trial_id: str, kind: str) -> ArtifactRead:
     """Latest attempt's artifact of ``kind``. Raises KeyError only when none was ever recorded;
@@ -392,3 +399,14 @@ def read_artifact(conn: Conn, trial_id: str, kind: str) -> ArtifactRead:
         content,
         row["reason"],
     )
+
+
+def missing_evidence(conn: Conn, trial_id: str) -> list[dict[str, Any]]:
+    """Artifacts of one trial whose payload is gone (quota-dropped or pruned), essential ones
+    flagged, so a view can say "evidence missing" instead of silently showing nothing."""
+    rows = conn.execute(
+        "SELECT attempt_no, kind, state, reason, sha256, size FROM artifact_tombstones"
+        " WHERE trial_id=%s ORDER BY attempt_no, kind LIMIT 100",
+        (trial_id,),
+    ).fetchall()
+    return [{**r, "essential": r["kind"] in ESSENTIAL_KINDS} for r in rows]

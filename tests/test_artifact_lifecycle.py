@@ -131,9 +131,20 @@ def test_over_quota_artifacts_degrade_without_failing_the_result(pool):
             log.sha256 == hashlib.sha256(big).hexdigest() and log.reason == "quota:artifact_bytes"
         )
         assert trace.state == "stored" and trace.content == b"t" * 800
-        # essential evidence is counted but never dropped, even above every limit
-        assert score.state == "stored" and score.content == big
-        assert al.usage(c, trial_id=claim["trial_id"])["trial"]["bytes"] == 800 + 2 * len(big)
+        # essential evidence obeys the same hard limit and its loss is explicit, never silent
+        assert (score.state, score.content, score.reason) == (
+            "quota_dropped",
+            None,
+            "quota:artifact_bytes",
+        )
+        assert (
+            score.essential and al.missing_evidence(c, claim["trial_id"])[0]["essential"] is False
+        )
+        events = c.execute(
+            "SELECT payload FROM events WHERE kind='artifact_quota_dropped' ORDER BY event_id"
+        ).fetchall()
+        assert {(e["payload"]["kind"], e["payload"]["essential"]) for e in events} == {("agent_log", False), ("score", True), ("patch", True)}  # fmt: skip
+        assert al.usage(c, trial_id=claim["trial_id"])["trial"]["bytes"] == 800
         assert al.usage_drift(c, claim["run_id"]) == 0
 
 
@@ -442,3 +453,73 @@ def test_migration_backfills_existing_artifacts(db_url, pg_admin_url):
         p.close()
         with psycopg.connect(pg_admin_url, autocommit=True) as admin:
             admin.execute(f"DROP DATABASE {name} WITH (FORCE)")
+
+
+def _stored(c, where="true"):
+    return c.execute(f"SELECT count(*) n, coalesce(sum(size),0)::bigint b FROM artifacts WHERE state='stored' AND {where}").fetchone()  # fmt: skip
+
+
+def test_patch_and_score_alone_cannot_exceed_any_quota(pool):
+    with pool.connection() as c:
+        al.set_quota_policy(c, WRITER, al.QuotaPolicy(1000, 1500, 2500, 3500))
+    _run(pool, 3, "ra")
+    _run(pool, 3, "rb")
+    one = _finish(pool, {"patch": b"p" * 1001, "score": b"s" * 1000})  # per-artifact, then trial
+    with pool.connection() as c:
+        assert al.read_artifact(c, one["trial_id"], "patch").reason == "quota:artifact_bytes"
+        assert al.read_artifact(c, one["trial_id"], "score").state == "stored"
+    two = _finish(pool, {"patch": b"p" * 1000, "score": b"s" * 1000})  # 1000 + 1000 > trial 1500
+    with pool.connection() as c:
+        assert al.read_artifact(c, two["trial_id"], "patch").state == "stored"
+        assert al.read_artifact(c, two["trial_id"], "score").reason == "quota:trial_bytes"
+    for _ in range(4):  # run 2500 and total 3500 with only essential kinds
+        _finish(pool, {"patch": b"p" * 1000})
+    with pool.connection() as c:
+        assert _stored(c)["b"] <= 3500
+        for rid in {r["run_id"] for r in c.execute("SELECT run_id FROM trials")}:
+            assert _stored(c, f"run_id='{rid}'")["b"] <= 2500 and al.usage_drift(c, rid) == 0
+        reasons = {r["reason"] for r in c.execute("SELECT reason FROM artifact_tombstones")}
+        assert {"quota:artifact_bytes", "quota:trial_bytes", "quota:run_bytes", "quota:total_bytes"} <= reasons  # fmt: skip
+        assert c.execute("SELECT count(*) n FROM results").fetchone()["n"] == 6  # nothing failed
+
+
+def test_concurrent_essential_writes_respect_limits_and_counters_are_true(pool):
+    with pool.connection() as c:
+        al.set_quota_policy(c, WRITER, al.QuotaPolicy(1000, 2000, 5000, 7000))
+    _run(pool, 6, "ra")
+    _run(pool, 6, "rb")
+    barrier, errors = threading.Barrier(12), []
+
+    def worker():
+        try:
+            barrier.wait()
+            _finish(pool, {"patch": b"p" * 1000, "score": b"s" * 1000})
+        except Exception as exc:  # noqa: BLE001
+            errors.append(repr(exc))
+
+    ts = [threading.Thread(target=worker) for _ in range(12)]
+    [t.start() for t in ts]
+    [t.join(60) for t in ts]
+    assert not errors and not any(t.is_alive() for t in ts)
+    with pool.connection() as c:
+        total = _stored(c)
+        assert total["b"] <= 7000 and al.usage(c)["total"] == {"bytes": total["b"], "artifacts": total["n"]}  # fmt: skip
+        assert c.execute("SELECT count(*) n FROM results").fetchone()["n"] == 12
+        for rid in {r["run_id"] for r in c.execute("SELECT run_id FROM trials")}:
+            assert _stored(c, f"run_id='{rid}'")["b"] <= 5000 and al.usage_drift(c, rid) == 0
+        dropped = c.execute("SELECT count(*) n FROM artifacts WHERE state='quota_dropped'").fetchone()["n"]  # fmt: skip
+        ev = c.execute("SELECT count(*) n FROM events WHERE kind='artifact_quota_dropped'").fetchone()["n"]  # fmt: skip
+        assert dropped == ev == 24 - total["n"] and dropped > 0  # every loss has a tombstone event
+
+
+def test_non_essential_kinds_leave_headroom_for_essential_evidence(pool):
+    with pool.connection() as c:
+        al.set_quota_policy(c, WRITER, al.QuotaPolicy(1000, 8000, 8000, 8000))
+    _run(pool, 1)
+    arts = {f"agent_k{i}": b"x" * 1000 for i in range(8)} | {"patch": b"p" * 1000}
+    claim = _finish(pool, arts)
+    with pool.connection() as c:
+        states = {a["kind"]: a["state"] for a in c.execute("SELECT kind, state FROM artifacts")}
+        assert states["patch"] == "stored" and states["agent_k7"] == "quota_dropped"
+        assert sum(v == "stored" for v in states.values()) == 8  # 7 logs (7/8 of 8000) + patch
+        assert al.usage(c, trial_id=claim["trial_id"])["trial"]["bytes"] == 8000

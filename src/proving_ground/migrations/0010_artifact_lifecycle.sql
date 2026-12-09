@@ -73,13 +73,16 @@ CREATE TABLE artifact_tombstones (
 CREATE TRIGGER artifact_tombstones_immutable BEFORE UPDATE OR DELETE ON artifact_tombstones
     FOR EACH ROW EXECUTE FUNCTION pg_forbid();
 
--- Admission: integrity check, then quotas. Lock order is trial -> run -> total (the same order the
--- Python prune uses), so concurrent completions and prunes cannot deadlock. An over-quota artifact
--- never fails the trial's completion: it is stored metadata-only ('quota_dropped') with its true
--- sha256/size, so the result stays valid and the loss is visible. 'patch' and 'score' are essential
--- evidence and are counted but never dropped (the worker already bounds them to 1 MB each).
+-- Admission: integrity check, then quotas for EVERY kind. Lock order is trial -> run -> total (the
+-- same order the Python prune uses), so concurrent completions and prunes cannot deadlock. An
+-- over-quota artifact never fails the trial's completion: it is stored metadata-only ('quota_dropped')
+-- with its true sha256/size, a tombstone and an 'artifact_quota_dropped' run event, so the loss is
+-- explicit. 'patch' and 'score' are essential evidence: they are held to exactly the same hard limits
+-- (nothing is exempt, so total bytes can never exceed max_total_bytes), but every other kind may only
+-- fill 7/8 of the trial, run and total limits, leaving 1/8 headroom that only essential kinds can use.
 CREATE FUNCTION pg_artifact_admit() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE q artifact_quota_policy; rid text; tb bigint; rb bigint; gb bigint; why text;
+  ess boolean := NEW.kind IN ('patch', 'score');
 BEGIN
   IF NEW.content IS NULL OR NEW.state <> 'stored' THEN
     RAISE EXCEPTION 'artifacts are inserted with content; metadata-only rows are created by policy';
@@ -97,16 +100,17 @@ BEGIN
   SELECT bytes INTO tb FROM artifact_usage WHERE scope = 'trial' AND key = NEW.trial_id FOR UPDATE;
   SELECT bytes INTO rb FROM artifact_usage WHERE scope = 'run' AND key = rid FOR UPDATE;
   SELECT bytes INTO gb FROM artifact_usage WHERE scope = 'total' AND key = 'all' FOR UPDATE;
-  IF NEW.kind NOT IN ('patch', 'score') THEN
-    IF NEW.size > q.max_artifact_bytes THEN why := 'artifact_bytes';
-    ELSIF tb + NEW.size > q.max_trial_bytes THEN why := 'trial_bytes';
-    ELSIF rb + NEW.size > q.max_run_bytes THEN why := 'run_bytes';
-    ELSIF gb + NEW.size > q.max_total_bytes THEN why := 'total_bytes';
-    END IF;
+  IF NEW.size > q.max_artifact_bytes THEN why := 'artifact_bytes';
+  ELSIF tb + NEW.size > q.max_trial_bytes - (CASE WHEN ess THEN 0 ELSE q.max_trial_bytes / 8 END) THEN why := 'trial_bytes';
+  ELSIF rb + NEW.size > q.max_run_bytes - (CASE WHEN ess THEN 0 ELSE q.max_run_bytes / 8 END) THEN why := 'run_bytes';
+  ELSIF gb + NEW.size > q.max_total_bytes - (CASE WHEN ess THEN 0 ELSE q.max_total_bytes / 8 END) THEN why := 'total_bytes';
   END IF;
   IF why IS NOT NULL THEN
     INSERT INTO artifact_tombstones (trial_id, attempt_no, kind, state, reason, sha256, size)
         VALUES (NEW.trial_id, NEW.attempt_no, NEW.kind, 'quota_dropped', 'quota:' || why, NEW.sha256, NEW.size);
+    INSERT INTO events (run_id, trial_id, kind, payload) VALUES (rid, NEW.trial_id, 'artifact_quota_dropped',
+        jsonb_build_object('kind', NEW.kind, 'attempt_no', NEW.attempt_no, 'size', NEW.size,
+                           'sha256', NEW.sha256, 'reason', why, 'essential', ess));
     NEW.content := NULL;
     NEW.state := 'quota_dropped';
   ELSE
