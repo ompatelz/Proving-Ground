@@ -18,9 +18,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from typing import Any
 
 
-def build_prompt(task: dict) -> str:
+def build_prompt(task: dict[str, Any]) -> str:
     """Deterministic prompt; the host imports this to build replay cassettes."""
     parts = [
         f"Task {task['task_id']}.",
@@ -33,7 +34,7 @@ def build_prompt(task: dict) -> str:
     return "\n".join(parts)
 
 
-def chat(prompt: str, model: str, max_tokens: int) -> tuple[int, dict]:
+def chat(prompt: str, model: str, max_tokens: int) -> tuple[int, dict[str, Any]]:
     request = urllib.request.Request(
         os.environ["PG_PROXY_URL"].rstrip("/") + "/v1/chat/completions",
         data=json.dumps(
@@ -55,7 +56,7 @@ def chat(prompt: str, model: str, max_tokens: int) -> tuple[int, dict]:
         return exc.code, {}
 
 
-def emit(replacements: list, trace: list) -> int:
+def emit(replacements: list[Any], trace: list[Any]) -> int:
     print(
         os.environ["PG_AGENT_MARKER"]
         + json.dumps({"replacements": replacements, "trace": trace}, separators=(",", ":")),
@@ -64,12 +65,12 @@ def emit(replacements: list, trace: list) -> int:
     return 0
 
 
-def parse_files(text: str, writable: list) -> list:
+def parse_files(text: str, writable: list[str]) -> list[Any]:
     found = re.findall(r'<file path="([^"]+)">\n?(.*?)</file>', text, re.S)
     return [[path, content] for path, content in found if path in writable]
 
 
-def mock(bundle: dict) -> int:
+def mock(bundle: dict[str, Any]) -> int:
     task, config = bundle["task"], bundle["config"]
     attempt = str(bundle["attempt_no"])
     fault = config.get("faults", {}).get(attempt) or config.get("faults", {}).get("*")
@@ -95,7 +96,7 @@ def mock(bundle: dict) -> int:
     return emit(config.get("patches", {}).get(task["task_id"], []), trace)
 
 
-def naive(bundle: dict) -> int:
+def naive(bundle: dict[str, Any]) -> int:
     task, config = bundle["task"], bundle["config"]
     status, body = chat(
         build_prompt(task), config.get("model", "mock-model"), config.get("max_tokens", 512)
