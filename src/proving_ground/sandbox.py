@@ -24,7 +24,8 @@ AGENT_SOURCE = (
     resources.files("proving_ground.agent_runtime").joinpath("run.py").read_text(encoding="utf-8")
 )
 SECRET_RE = re.compile(
-    r"(sk-[A-Za-z0-9_-]{12,}|pgt_[A-Za-z0-9_-]{12,}|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{12,})"
+    r"(sk-[A-Za-z0-9_-]{12,}|pgt_[A-Za-z0-9_-]{12,}|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{12,}"
+    r"|(?<=://)[^/\s@]*:[^/\s@]*(?=@))"  # user:password in a URL / DSN
 )
 
 

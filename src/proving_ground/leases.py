@@ -8,6 +8,9 @@ Protocol (all clocks are the database's ``now()``, so worker clock skew is irrel
 * A worker that stops heartbeating loses the lease in ``reap``: the attempt is recorded as
   ``lease_expired`` and the trial is requeued (or terminally ``infra_error`` after
   ``max_attempts``). The old token no longer matches, so a late "zombie" completion is rejected.
+* A heartbeat cannot revive an expired lease (it returns ``fenced`` even if ``reap`` has not run
+  yet); ``complete`` is accepted from the current token holder until the trial is actually
+  requeued, because finished work is valid and the token plus the results key prevent duplicates.
 * ``results.trial_id`` is the primary key, so a trial has at most one authoritative result even
   under duplicate delivery; re-delivery of the *same* attempt's completion is idempotent.
 """
@@ -18,6 +21,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from proving_ground import budget
 from proving_ground.db import Conn, emit
 
 TERMINAL = (
@@ -104,7 +108,7 @@ def heartbeat(conn: Conn, trial_id: str, token: str, lease_s: int) -> str:
     """Return 'ok', 'cancel' (stop work and report cancelled) or 'fenced' (stop, discard)."""
     row = conn.execute(
         "UPDATE trials SET lease_expires_at=now()+make_interval(secs => %s) WHERE trial_id=%s"
-        " AND status='running' AND lease_token=%s RETURNING run_id",
+        " AND status='running' AND lease_token=%s AND lease_expires_at > now() RETURNING run_id",
         (lease_s, trial_id, token),
     ).fetchone()
     if row is None:
@@ -227,7 +231,11 @@ def complete(
 
 
 def _retire(conn: Conn, trial: dict[str, Any], attempt_status: str, detail: str) -> None:
-    """End the current attempt without an agent outcome; requeue or give up."""
+    """End the current attempt without an agent outcome; requeue or give up.
+
+    Also revokes the attempt's proxy credentials and conservatively charges any reservation its
+    (possibly dead) proxy call left open, so a lost worker can never strand budget."""
+    budget.close_attempt(conn, trial["trial_id"], trial["attempt_count"])
     conn.execute(
         "UPDATE attempts SET status=%s, ended_at=now(), detail=%s WHERE trial_id=%s AND attempt_no=%s",
         (attempt_status, detail[:500], trial["trial_id"], trial["attempt_count"]),
