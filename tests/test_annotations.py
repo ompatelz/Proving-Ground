@@ -49,6 +49,34 @@ def _trials(pool, n, *, resolved=False, rid="r1", complete=True):
     return ids
 
 
+def _plain_trials(pool, n, rid="p1", provenance=None, synthetic_result=False):
+    """Trials whose suite/agent/result metadata is NOT marked synthetic. Deliberately non-synthetic
+    TEST METADATA to exercise the claim path (a test of logic, not real human evidence)."""
+    from proving_ground import registry
+    from proving_ground import synthetic_suite as syn
+
+    body = syn.import_body(f"plain-{rid}")
+    body["source"] = body["source"] | {"kind": "inline-manifests", "name": "test metadata"}
+    with pool.connection() as c:
+        registry.import_suite(c, body)
+        agent = registry.register_agent(c, {"name": f"a-{rid}", "version": "1", "adapter": "naive", "image": "python:3.12-slim", "model": "m", "source_revision": "t", "config": {}})  # fmt: skip
+        registry.create_run(c, {"client_request_id": rid, "agent": {"agent_id": agent["agent_id"]}, "suite": {"suite_id": f"plain-{rid}", "version": "synthetic-v1"}, "seeds": list(range(n)), "task_ids": ["syn-add"], "scorer_version": "s", "analysis_version": "a", "concurrency": 64})  # fmt: skip
+    prov = {"synthetic_or_observed": "synthetic"} if synthetic_result else {"p": 1}
+    ids = []
+    for _ in range(n):
+        claim = None
+        for _ in range(100):
+            with pool.connection() as c:
+                claim = leases.claim(c, "w", 60)
+            if claim:
+                break
+        assert claim
+        ids.append(claim["trial_id"])
+        with pool.connection() as c:
+            leases.complete(c, claim["trial_id"], claim["attempt_no"], claim["token"], "completed", False, "ok", [], prov, {"patch": b"x"}, 5)  # fmt: skip
+    return ids
+
+
 def _body(rid, items, source="heuristic", labeler="rules", version="1", synthetic=True):
     return {
         "request_id": rid,
@@ -192,7 +220,7 @@ def test_reads_are_bounded_and_filtered(pool, api):
 
 @pytest.fixture
 def fifty_five(pool):
-    return _trials(pool, 55)
+    return _plain_trials(pool, 55)
 
 
 def _label(api, ids, rid, labels, **ls):
@@ -271,3 +299,112 @@ def test_calibration_input_validation(pool, api):
         c.execute("UPDATE annotation_calibrations SET n_matched=0")
     listing = _ro(api).get("/v1/annotations/calibrations").json()["calibrations"]
     assert len(listing) == 2 and all(x["agreement_claim_allowed"] is False for x in listing)
+
+
+def test_known_synthetic_trials_cannot_authorize_a_claim_even_if_labelsets_say_otherwise(pool, api):
+    ids = _trials(pool, 55, rid="syn")  # make_run: synthetic suite + mock agent
+    cycle = [t for t in TAXONOMY if t != "misread_test"]
+    labels = [cycle[i % len(cycle)] for i in range(55)]
+    # the caller LIES: labelsets say synthetic=false, human reference, 55 >= 50 matched trials
+    human = _label(api, ids, "sh", labels, source="human", labeler="rev", version="1", synthetic=False)  # fmt: skip
+    cand = _label(api, ids, "sc", labels, labeler="rules", version="1", synthetic=False)
+    cal = _cal(api, human, cand).json()
+    assert cal["n_matched"] == 55 and cal["agreement_claim_allowed"] is False
+    assert cal["report"]["trial_evidence"]["n_synthetic_trials"] == 55
+    assert cal["report"]["trial_evidence"]["suite_synthetic"] == 55
+    assert cal["report"]["trial_evidence"]["mock_agent"] == 55
+    assert any("55 matched trials come from synthetic" in b for b in cal["report"]["blockers"])
+    with pool.connection() as c:  # nothing ever authorized a claim
+        assert c.execute("SELECT count(*) n FROM annotation_calibrations WHERE agreement_claim_allowed").fetchone()["n"] == 0  # fmt: skip
+
+
+def test_a_single_synthetic_or_result_marked_trial_blocks_the_claim(pool, api):
+    plain = _plain_trials(pool, 52, rid="mix")
+    marked = _plain_trials(pool, 2, rid="mk", synthetic_result=True)
+    syn = _trials(pool, 1, rid="one")
+    ok_ids = plain
+    labels = lambda n: ["timeout"] * n  # noqa: E731
+    h = _label(api, ok_ids, "mh", labels(52), source="human", labeler="rev", version="1", synthetic=False)  # fmt: skip
+    c = _label(api, ok_ids, "mc", labels(52), labeler="rules", version="1", synthetic=False)
+    assert _cal(api, h, c).json()["agreement_claim_allowed"] is True  # 52 plain trials: logic test
+    allm = plain + marked + syn
+    h2 = _label(api, allm, "mh2", labels(55), source="human", labeler="rev2", version="1", synthetic=False)  # fmt: skip
+    c2 = _label(api, allm, "mc2", labels(55), labeler="rules2", version="1", synthetic=False)
+    cal = _cal(api, h2, c2).json()
+    assert cal["agreement_claim_allowed"] is False
+    ev = cal["report"]["trial_evidence"]
+    assert ev["n_synthetic_trials"] == 3 and ev["result_marked_synthetic"] == 2 and ev["suite_synthetic"] == 1  # fmt: skip
+
+
+MALFORMED = [
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":NaN},"items":[]}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true},"items":[{"trial_id":"t","label":NaN}]}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true},"items":[{"trial_id":"\ud800","label":"timeout"}]}',
+    '{"request_id":"\ud800","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true},"items":[{"trial_id":"t","label":"timeout"}]}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":"\udfff","version":"1","synthetic":true},"items":[{"trial_id":"t","label":"timeout"}]}',
+    '{"request_id":"m","labelset":{"source":["human"],"labeler":"a","version":"1","synthetic":true},"items":[{"trial_id":"t","label":"timeout"}]}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":{"x":1},"version":[1],"synthetic":true},"items":[{"trial_id":"t","label":"timeout"}]}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true,"taxonomy_version":["x"]},"items":[{"trial_id":"t","label":"timeout"}]}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true},"items":[{"trial_id":"t","label":["timeout"]}]}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true},"items":[{"trial_id":{"a":1},"label":"timeout"}]}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true},"items":[["t","timeout"]]}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true},"items":{"t":"timeout"}}',
+    '{"request_id":["m"],"labelset":[],"items":[]}',
+    '{"request_id":"m","labelset":"human","items":null}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true},"items":[{"trial_id":"t","label":"timeout","x":[[[[1]]]]}]}',
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true},"items":' + "[" * 30000 + "]" * 30000 + "}",
+    "[" * 60000,
+    "null",
+    "[]",
+    '{"request_id":"m","labelset":{"source":"human","labeler":"a","version":"1","synthetic":true},"items":[{"trial_id":"t","label":"timeout"}],"extra":NaN}',
+]  # fmt: skip
+
+
+def _counts(pool):
+    with pool.connection() as c:
+        return [
+            c.execute(f"SELECT count(*) n FROM {t}").fetchone()["n"]
+            for t in (
+                "annotation_labelsets",
+                "annotation_requests",
+                "annotations",
+                "annotation_calibrations",
+            )  # fmt: skip
+        ]
+
+
+def test_malformed_input_is_a_clean_4xx_and_changes_nothing(pool, api):
+    _trials(pool, 1)
+    before = _counts(pool)
+    hdr = {"content-type": "application/json"}
+    for raw in MALFORMED:
+        r = api.post("/v1/annotations", content=raw.encode("utf-8", "surrogatepass"), headers=hdr)
+        assert 400 <= r.status_code < 500, (raw[:80], r.status_code, r.text[:200])
+        c = api.post("/v1/annotations/calibrations", content=raw.encode("utf-8", "surrogatepass"), headers=hdr)  # fmt: skip
+        assert 400 <= c.status_code < 500, (raw[:80], c.status_code)
+    cal_bad = [
+        '{"reference_labelset_id":NaN,"candidate_labelset_id":"x"}',
+        '{"reference_labelset_id":["a"],"candidate_labelset_id":{"b":1}}',
+        '{"reference_labelset_id":"'
+        + "a" * 64
+        + '","candidate_labelset_id":"'
+        + "b" * 64
+        + '","min_labels":NaN}',  # fmt: skip
+        '{"reference_labelset_id":"'
+        + "a" * 64
+        + '","candidate_labelset_id":"'
+        + "b" * 64
+        + '","min_labels":1e999}',  # fmt: skip
+        '{"reference_labelset_id":"'
+        + "a" * 64
+        + '","candidate_labelset_id":"'
+        + "b" * 64
+        + '","min_labels":'
+        + "9" * 5000
+        + "}",  # fmt: skip
+    ]
+    for raw in cal_bad:
+        r = api.post("/v1/annotations/calibrations", content=raw.encode(), headers=hdr)
+        assert 400 <= r.status_code < 500, (raw[:80], r.status_code, r.text[:200])
+    assert _counts(pool) == before
+    assert api.get("/healthz").status_code == 200  # the server survived all of it

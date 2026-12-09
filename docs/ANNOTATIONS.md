@@ -19,6 +19,8 @@ mechanics only; the project owner must supply reviewed human labels before any a
   already labelled in the labelset = 409 ("duplicate" for the same label, "conflicting" otherwise); concurrent
   writers are serialized by unique constraints (exactly one wins, no 500).
 - Only trials that **have a result and are not resolved** can be labelled (labels are failure labels).
+- Every field is validated before the request is fingerprinted or stored (ids, labeler, version and trial ids
+  are pattern-checked ASCII; containers, NaN, lone surrogates and absurd nesting are clean 4xx).
 - **No free text** exists anywhere (labels, ids and versions are pattern-checked), so no hidden reasoning,
   prompts or secrets can be stored. Heuristic/judge *outputs* are just labels in their own labelset; they are
   never merged with, or substituted for, the trial's recorded result.
@@ -39,8 +41,13 @@ descriptions, the matched-trials hash and the sample size. Same inputs give the 
 (The `analysis.calibrate` module named in the task does not exist; the function lives in `analysis.failures`.)
 
 `agreement_claim_allowed` is true only when the reference is a `human` labelset, neither labelset is
-`synthetic`, and at least `min_labels` trials matched. `min_labels` defaults to and cannot go below 50.
-Otherwise `blockers` says why and the report must not be quoted as agreement. Zero overlap stores a report
+flagged `synthetic`, **no matched trial is synthetic according to its own immutable evidence**, and at least
+`min_labels` trials matched. `min_labels` defaults to and cannot go below 50.
+The synthetic-trial check does not trust the caller's flag: each matched trial is joined to its run's suite
+(`suites.provenance.kind == 'synthetic'`), its result (`provenance.synthetic_or_observed == 'synthetic'`) and its
+agent (`adapter == 'mock'`); any hit blocks the claim, and the counts plus an evidence hash are stored in
+`report.trial_evidence` and in the calibration id. (Suite provenance is itself supplied at suite import, so this
+is evidence-derived, not proof.) Otherwise `blockers` says why and the report must not be quoted as agreement. Zero overlap stores a report
 without statistics.
 
 ## HTTP (wired with one call, `annotations_api.register`)

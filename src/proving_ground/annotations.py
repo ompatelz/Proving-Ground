@@ -23,6 +23,7 @@ from proving_ground.db import Conn
 SOURCES = ("human", "heuristic", "judge")
 TAXONOMY_VERSION = fingerprint(list(TAXONOMY))[:16]
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+TRIAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,63}$")
 MAX_ITEMS = 200
 MAX_MATCHED = 5000
@@ -131,25 +132,29 @@ def annotate(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
     """Record one batch (all or nothing). Replaying the same body is idempotent; reusing the
     request_id with a different body, labelling a trial twice in one labelset, or giving a
     conflicting label raises ``Conflict``. Only failed trials that have a result can be labelled."""
+    # Validate EVERYTHING before fingerprinting or touching the database: every value is then a
+    # plain str/bool inside pattern-checked containers, so canonicalization cannot fail.
     _exact(body, {"request_id", "labelset", "items"}, "annotation request")
     request_id = _name(body["request_id"], "request_id", ID_RE)
-    request_hash = fingerprint(body)
     items = body["items"]
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
         raise AnnotationError(f"items must be a list of 1..{MAX_ITEMS}")
-    if replay := _replay(conn, request_id, request_hash):
-        return replay
     spec = _labelset_spec(body["labelset"])
     seen: set[str] = set()
     for item in items:
         _exact(item, {"trial_id", "label"}, "item")
-        if not isinstance(item["trial_id"], str) or not 1 <= len(item["trial_id"]) <= 128:
-            raise AnnotationError("trial_id must be a string of 1..128 characters")
-        if item["label"] not in TAXONOMY:
+        _name(item["trial_id"], "trial_id", TRIAL_RE)
+        if not isinstance(item["label"], str) or item["label"] not in TAXONOMY:
             raise AnnotationError(f"label must be one of {list(TAXONOMY)}")
         if item["trial_id"] in seen:
             raise AnnotationError(f"duplicate trial_id in request: {item['trial_id']}")
         seen.add(item["trial_id"])
+    try:
+        request_hash = fingerprint(body)
+    except (ValueError, TypeError, RecursionError):
+        raise AnnotationError("request body is not canonical JSON") from None
+    if replay := _replay(conn, request_id, request_hash):
+        return replay
     _check_trials(conn, sorted(seen))
     labelset_id = fingerprint(spec)
     prior = conn.execute(
@@ -324,9 +329,17 @@ def create_calibration(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
     if ref["taxonomy_version"] != cand["taxonomy_version"]:
         raise AnnotationError("labelsets use different taxonomy versions and cannot be matched")
     rows = conn.execute(
-        "SELECT a.trial_id, a.label AS ref, b.label AS cand FROM annotations a JOIN annotations b"
-        " ON a.trial_id=b.trial_id WHERE a.labelset_id=%s AND b.labelset_id=%s"
-        " ORDER BY a.trial_id LIMIT %s",
+        "SELECT a.trial_id, a.label AS ref, b.label AS cand,"
+        " coalesce(s.provenance->>'kind' = 'synthetic', false) AS suite_synthetic,"
+        " coalesce(res.provenance->>'synthetic_or_observed' = 'synthetic', false)"
+        " AS result_synthetic,"
+        " ag.adapter = 'mock' AS mock_agent"
+        " FROM annotations a JOIN annotations b ON a.trial_id=b.trial_id"
+        " JOIN trials t ON t.trial_id=a.trial_id JOIN runs r ON r.run_id=t.run_id"
+        " JOIN suites s ON s.suite_id=r.suite_id AND s.version=r.suite_version"
+        " JOIN agents ag ON ag.agent_id=r.agent_id"
+        " LEFT JOIN results res ON res.trial_id=t.trial_id"
+        " WHERE a.labelset_id=%s AND b.labelset_id=%s ORDER BY a.trial_id LIMIT %s",
         (ref["labelset_id"], cand["labelset_id"], MAX_MATCHED + 1),
     ).fetchall()
     if len(rows) > MAX_MATCHED:
@@ -334,11 +347,28 @@ def create_calibration(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
             f"more than {MAX_MATCHED} matched trials; calibrate a subset run first"
         )
     matched_hash = fingerprint([[r["trial_id"], r["ref"], r["cand"]] for r in rows])
+    # Synthetic-ness is also derived from the immutable evidence behind each trial (its suite's
+    # provenance, its result's provenance, a mock agent), never only from the caller's flag.
+    evidence = {
+        "n_synthetic_trials": sum(
+            r["suite_synthetic"] or r["result_synthetic"] or r["mock_agent"] for r in rows
+        ),
+        "suite_synthetic": sum(r["suite_synthetic"] for r in rows),
+        "result_marked_synthetic": sum(r["result_synthetic"] for r in rows),
+        "mock_agent": sum(r["mock_agent"] for r in rows),
+    }
+    evidence_hash = fingerprint(
+        [
+            [r["trial_id"], r["suite_synthetic"], r["result_synthetic"], r["mock_agent"]]
+            for r in rows
+        ]
+    )
     calibration_id = fingerprint(
         {
             "ref": ref["labelset_id"],
             "cand": cand["labelset_id"],
             "matched": matched_hash,
+            "evidence": evidence_hash,
             "min": min_labels,
         }
     )
@@ -352,6 +382,11 @@ def create_calibration(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         blockers.append("reference labelset is not human-sourced")
     if ref["synthetic"] or cand["synthetic"]:
         blockers.append("a synthetic labelset is involved")
+    if evidence["n_synthetic_trials"]:
+        blockers.append(
+            f"{evidence['n_synthetic_trials']} matched trials come from synthetic suites, "
+            "results or mock agents"
+        )
     if len(rows) < min_labels:
         blockers.append(f"only {len(rows)} matched labels; need >= {min_labels}")
     report: dict[str, Any] = {
@@ -360,6 +395,7 @@ def create_calibration(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         "candidate": cand,
         "n_matched": len(rows),
         "matched_trials_hash": matched_hash,
+        "trial_evidence": evidence | {"evidence_hash": evidence_hash},
         "min_labels": min_labels,
         "provenance_verified": False,
         "bootstrap": "percentile, seed 0, 2000 resamples (descriptive; see docs/ANNOTATIONS.md)",
