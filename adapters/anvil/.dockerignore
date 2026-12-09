@@ -1,0 +1,14 @@
+.git
+.gitignore
+.venv
+.venv-core
+.anvil
+.env
+.env.*
+*.sqlite
+*.jsonl
+__pycache__
+*.pyc
+tests
+docs
+.github

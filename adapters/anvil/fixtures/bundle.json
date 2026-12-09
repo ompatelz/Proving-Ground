@@ -1,0 +1,1 @@
+{"task": {"task_id": "fixture-add", "issue": "add() subtracts instead of adding.", "files": {"solution.py": "def add(a, b):\n    return a - b\n"}, "writable_paths": ["solution.py"]}, "seed": 0, "attempt_no": 1, "config": {"command": ["anvil-pg-adapter"], "model_mode": "mock"}}
