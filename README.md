@@ -1,20 +1,5 @@
 # Proving Ground
 
-**Proving Ground is a self-hosted evaluation platform for measuring coding-agent changes with paired runs.**
-
-The platform includes a PostgreSQL API and leased workers, a budget proxy with offline cassette replay,
-artifact retention, a dashboard, a management CLI, paired comparisons, CI gates, and human failure
-annotations. The supported end-to-end evaluation path uses synthetic tasks. Imported suite plans can be
-bound to pinned inputs, but execution of those plans is still pending. The platform has no published live
-agent benchmark results.
-
-- [Platform runtime and synthetic demo](docs/PLATFORM.md)
-- [Optional local Anvil adapter in mock mode](adapters/anvil/README.md)
-- [Failure annotations and calibration](docs/ANNOTATIONS.md)
-- [Release audit at pinned revisions](docs/RELEASE_AUDIT.md)
-
-## Standalone controls and SQLite evidence
-
 Inspect persisted run evidence with:
 
 ```powershell
@@ -23,9 +8,14 @@ uv run proving-ground summary --store artifacts/evidence.db --run-id RUN_ID
 
 `controls --store` prints the run ID to stderr before execution and saves all three planned
 trials first. If scoring is interrupted, completed results remain recorded and unfinished
-trials remain visible as pending. Summary rejects unknown runs and missing databases.
+trials remain visible as pending. This supports inspection; execution resume and worker
+leases are not implemented yet. Summary rejects unknown runs and missing databases.
 
-## Run the local checks
+**A self-hosted evaluation platform that runs coding agents in isolated sandboxes, records their trajectories, and detects quality or cost regressions with paired comparisons.**
+
+**Status:** first local implementation slice: synthetic task contracts, mock submissions, restricted Docker scorer, CLI control report, and quality checks. Docker execution is pending; no real-agent benchmark results exist.
+
+## Run the first slice
 
 Install [uv](https://docs.astral.sh/uv/), then run from this folder:
 
@@ -50,7 +40,7 @@ Report rows include per-test outcomes (`cases`) and the scorer runner hash; a ta
 
 This slice accepts allowlisted full-file replacements rather than general unified diffs. It executes submitted Python only inside Docker. The containers use resource limits, read-only mounts/root filesystem, a non-root UID, no network, and dropped capabilities, following the [Docker run reference](https://docs.docker.com/reference/cli/docker/container/run/). Docker is a development boundary, not a validated hostile-code isolation guarantee. Public/untrusted workloads remain gated on runtime validation and hardening.
 
-See [early implementation notes](docs/PROJECT_STATUS.md) and the [contribution workflow](CONTRIBUTING.md).
+See [current implementation status](docs/PROJECT_STATUS.md) and [contribution workflow](CONTRIBUTING.md).
 
 ### Task manifests
 
@@ -60,12 +50,12 @@ executing its scorer and prints its content hash. UTF-8 files (with or without B
 The manifest contains `schema_version: 1` and a `task` object with `task_id`, `suite_version`,
 `files` (relative path to source text), `writable_paths`, and `scorer` (trusted Python source).
 Unknown fields, duplicate JSON keys, unsafe paths, incorrect types, and manifests over 1 MB
-are rejected. File ordering does not change task identity. These manifests are for trusted synthetic
-tasks. The separate platform suite-binding workflow is documented in [Platform runtime](docs/PLATFORM.md).
+are rejected. File ordering does not change task identity. Manifests are for trusted synthetic
+tasks at this stage; custom task execution and external suite import are future work.
 
 Control reports embed the complete task manifest, so the reported task hash can be recomputed.
 An existing report path is rejected before the scorer starts. An interruption can still leave
-an incomplete standalone control report.
+an incomplete report; durable attempt recovery is a later milestone.
 
 Agent evaluation should be as reproducible and reviewable as a code change. Proving Ground runs versioned agents against versioned task suites, captures trial outcomes and traces, compares changes on the same tasks and seeds, and can gate a pull request when the evidence supports a regression.
 
@@ -88,8 +78,7 @@ The project compares agent versions on the same tasks and seeds, reports paired 
 
 Proving Ground combines agent evaluation with practical platform engineering: sandboxed execution, durable worker leases, budget enforcement, trace capture, paired statistics, task-flakiness analysis, and CI integration. The compelling result is a reproducible agent change review that shows which tasks changed, how much it cost, and whether the signal is strong enough to act on.
 
-Proving Ground measures agent changes. The optional Anvil adapter has run locally in mock mode
-on synthetic tasks. Loom orchestration remains a future integration.
+It is the measurement layer in the proposed portfolio story: **Anvil builds/runs the coding agent, Proving Ground measures agent changes, and Loom may later orchestrate long-running evaluation workflows.** These integrations are future plans until the other projects expose stable contracts and are actually connected.
 
 ## Scope at a glance
 
@@ -98,6 +87,6 @@ on synthetic tasks. Loom orchestration remains a future integration.
 - **Make comparisons useful:** paired task/seed outcomes, intervals, minimum detectable effect, cost, flakiness, and per-task trajectory links.
 - **Add pull-request gating last:** only after the suite, scorer, statistics, budget accounting, and failure modes are validated.
 
-Read [the roadmap](docs/ROADMAP.md) for later milestones and the [release audit](docs/RELEASE_AUDIT.md) for evidence at its pinned revisions.
+Read [the roadmap](docs/ROADMAP.md) for later milestones and [the status](docs/PROJECT_STATUS.md) for verified work.
 
 > Budgets are enforced by an internal ledger with conservative accounting; this is not a billing guarantee. See `docs/PLATFORM.md` (Budget enforcement vs. billing guarantee).
