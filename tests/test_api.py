@@ -330,6 +330,46 @@ POLICY = {
 }
 
 
+def test_comparison_can_be_recomputed_from_exported_rows(api, pool):
+    analysis = pytest.importorskip("proving_ground.analysis")
+    _suite(api, n=4)
+    agent = _agent(api)
+    base = _run(api, agent, "base").json()["run_id"]
+    candidate = _run(api, agent, "candidate").json()["run_id"]
+    pending = api.get(f"/v1/runs/{base}/results").json()["analysis_rows"][0]
+    assert pending["status"] == "pending"
+    assert pending["cost_usd"] is None
+    _finish(pool, {base: {"t00"}, candidate: {"t00", "t01"}}, {"t03": "infra_error"})
+
+    response = api.post(
+        "/v1/comparisons",
+        json={
+            "client_request_id": "recompute",
+            "base_run_id": base,
+            "candidate_run_id": candidate,
+            "confidence": 0.8,
+            "bootstrap_resamples": 123,
+            "bootstrap_seed": 98,
+        },
+    )
+    assert response.status_code == 201, response.text
+    stored = response.json()["analysis"]
+    base_rows = api.get(f"/v1/runs/{base}/results").json()["analysis_rows"]
+    candidate_rows = api.get(f"/v1/runs/{candidate}/results").json()["analysis_rows"]
+    assert base_rows[-1]["status"] == "infra_error"
+    assert base_rows[-1]["environment"] == "img|h"
+    assert (
+        analysis.compare(
+            base_rows,
+            candidate_rows,
+            confidence=stored["confidence"],
+            bootstrap_resamples=stored["bootstrap"]["resamples"],
+            bootstrap_seed=stored["bootstrap"]["seed"],
+        )
+        == stored
+    )
+
+
 def test_action_flow_comparison_and_gate(api, pool):
     pytest.importorskip("proving_ground.analysis")
     _suite(api)

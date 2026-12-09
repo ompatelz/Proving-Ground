@@ -30,8 +30,8 @@ spend, Anvil run or hosted deployment is claimed.
   clamped); unsettled reservations are charged in full when the attempt closes or is reaped. Provider
   keys exist only in the proxy environment. Providers: `cassette` replay (default, no spend) and
   `openai_compatible` (refuses to start without `PG_REAL_SPEND_CAP_MICRO_USD > 0`; only tested against a stub).
-- **Artifacts** are bounded (1 MB) `bytea` rows in PostgreSQL, served as attachments by the API
-  (decision: S3 not needed for v1 function; retention/deletion not yet implemented).
+- **Artifacts** are bounded (1 MB) `bytea` rows in PostgreSQL, served as attachments by the API.
+  [Quotas, retention pruning, and tombstones](ARTIFACTS.md) bound and track stored payloads.
 - **Adapters**: `mock` (canned patches/faults), `naive` (single-shot rewrite via the proxy), `anvil`
   (runs the registered `config.command` in the registered image; see `docs/ADAPTERS.md`).
 
@@ -102,7 +102,16 @@ The proxy **enforces a ledger**; it does not guarantee what a provider invoices.
   agent-side trials; trial detail carries `analysis_tags` (status-derived rules; traces have no tool
   events yet, so loop/edit heuristics cannot fire).
 
+## Recompute a comparison
+
+`GET /v1/runs/{id}/results` includes `analysis_rows`, the same task-level inputs used by the
+platform comparison. Fetch the base and candidate rows in that order. With the recorded
+`analysis.analysis_version`, pass those rows to `proving_ground.analysis.compare` using
+`analysis.confidence`, `analysis.bootstrap.resamples` as `bootstrap_resamples`, and
+`analysis.bootstrap.seed` as `bootstrap_seed` from the comparison response. The returned
+object can be compared directly with the stored `analysis` object. The existing `results`
+field retains its trial detail format.
+
 ## Known gaps
-Imported tasks are bound and verified but not executable (no repo materialisation or image-bound
-scorer, so no hostile-code-safe SWE-bench path yet); artifact retention/deletion is in PR14; static bearer
-tokens only; real-provider path never run against a real API; worker not containerized.
+Imported task plans still need repository materialisation and an image-bound scorer. The platform
+uses static bearer tokens and a host-run worker. The real-provider path has been tested against a stub.
