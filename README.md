@@ -9,6 +9,7 @@ bound to pinned inputs, but execution of those plans is still pending. The platf
 agent benchmark results.
 
 - [Platform runtime and synthetic demo](docs/PLATFORM.md)
+- [Optional local Anvil adapter in mock mode](adapters/anvil/README.md)
 - [Failure annotations and calibration](docs/ANNOTATIONS.md)
 - [Release audit at pinned revisions](docs/RELEASE_AUDIT.md)
 
@@ -87,7 +88,8 @@ The project compares agent versions on the same tasks and seeds, reports paired 
 
 Proving Ground combines agent evaluation with practical platform engineering: sandboxed execution, durable worker leases, budget enforcement, trace capture, paired statistics, task-flakiness analysis, and CI integration. The compelling result is a reproducible agent change review that shows which tasks changed, how much it cost, and whether the signal is strong enough to act on.
 
-It is the measurement layer in the proposed portfolio story: **Anvil builds/runs the coding agent, Proving Ground measures agent changes, and Loom may later orchestrate long-running evaluation workflows.** These integrations are future plans until the other projects expose stable contracts and are actually connected.
+Proving Ground measures agent changes. The optional Anvil adapter has run locally in mock mode
+on synthetic tasks. Loom orchestration remains a future integration.
 
 ## Scope at a glance
 
