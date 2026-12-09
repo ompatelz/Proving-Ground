@@ -6,6 +6,7 @@ contract shape. No statistic is computed here. Runs must be terminal (no queued/
 
 import hashlib
 import importlib
+import math
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -394,4 +395,40 @@ def check_gate(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         "design_support": shaped["design_support"],
         "gate": gate,
         "analysis": used,
+    }
+
+
+def flakiness_view(conn: Conn, run_id: str, confidence: float) -> dict[str, Any]:
+    """Observed outcome consistency (analysis.consistency_summary) plus latency of agent-side trials.
+
+    Repeated seeds of one task are agent variability; this platform stores one result per trial, so
+    scoring flakiness (re-scoring the same trial) is only observable if rows are imported twice.
+    """
+    analysis = _analysis()
+    rows = result_rows(conn, run_id)
+    summary = analysis.consistency_summary(rows, confidence)
+    ms = sorted(
+        r["duration_ms"]
+        for r in conn.execute(
+            "SELECT r.duration_ms FROM results r JOIN trials t USING (trial_id)"
+            " WHERE t.run_id=%s AND t.status IN"
+            " ('completed','agent_timeout','agent_budget_exceeded','agent_error')",
+            (run_id,),
+        ).fetchall()
+    )
+
+    def pct(q: float) -> int | None:  # nearest rank
+        return ms[max(0, math.ceil(q * len(ms)) - 1)] if ms else None
+
+    return {
+        "schema_version": 1,
+        "run_id": run_id,
+        "confidence": confidence,
+        "consistency": summary,
+        "latency_ms": {
+            "n": len(ms),
+            "p50": pct(0.5),
+            "p95": pct(0.95),
+            "max": ms[-1] if ms else None,
+        },
     }
