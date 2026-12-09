@@ -40,7 +40,7 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.ruff.lint.per-file-ignores]
 # Long SQL string literals are clearer unwrapped; tests also use inline fixtures.
 "tests/*" = ["E501"]
-"src/proving_ground/{registry,views,comparisons,leases,budget,worker,api,synthetic_suite}.py" = ["E501"]
+"src/proving_ground/{registry,binding,views,comparisons,leases,budget,worker,api,synthetic_suite}.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"

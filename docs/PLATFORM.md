@@ -79,7 +79,27 @@ The proxy **enforces a ledger**; it does not guarantee what a provider invoices.
   batch discounts and provider-side changes, nothing is guaranteed: use provider-side limits too.
 - Verification uses mock transports and cassettes only; no real provider was called.
 
+## Imported-suite binding, controls, flakiness
+
+- `POST /v1/suites/bind` takes a verified `pg-suite/1` suite, the `expected_suite_hash` the caller
+  trusts, per-task digest-pinned `images` (where the importer left `image` null) and a trusted
+  `scorer` {id, digest-pinned image, command}. It stores one immutable plan per task (repo, base
+  and setup commit, image digest, setup steps, tags, limits, F2P/P2P case sets, scorer identity).
+  Gold patches, test patches and test files go to `task_hidden`, which no read model selects.
+  Unkeyed hashes prove consistency, not authorship: the write token is the trust anchor
+  (`bound_by`). Rebinding a version differently is a 409; the tables reject UPDATE/DELETE.
+- `binding.evaluate_cases` is the enforced rule for bound tasks: resolved only if every F2P and
+  P2P case is present and `passed`; missing, skipped, errored or failed required cases are not
+  success. **It is not yet called by a worker**: bound tasks are not executable, and `POST /v1/runs`
+  on a bound suite returns 501 rather than faking a result.
+- `POST /v1/suites/controls` attests an executable suite version from a finished gold run (all
+  resolved) and an empty run (none resolved). The first attestation per kind is immutable;
+  `GET /v1/suites/{id}` reports `controls_passed`. Nothing yet blocks runs on unattested suites.
+- `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` plus p50/p95 latency of
+  agent-side trials; trial detail carries `analysis_tags` (status-derived rules; traces have no tool
+  events yet, so loop/edit heuristics cannot fire).
+
 ## Known gaps
-No task execution for imported SWE-bench-shaped tasks (pinned images/F2P-P2P binding pending);
-failure-label and flakiness endpoints not wired; artifact retention/deletion absent; static bearer
+Imported tasks are bound and verified but not executable (no repo materialisation or image-bound
+scorer, so no hostile-code-safe SWE-bench path yet); artifact retention/deletion is in PR14; static bearer
 tokens only; real-provider path never run against a real API; worker not containerized.
