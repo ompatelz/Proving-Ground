@@ -8,7 +8,7 @@ import math
 import random
 from typing import Any
 
-from proving_ground.analysis.stats import mcnemar_exact, wilson
+from proving_ground.analysis.stats import cluster_t_interval, mcnemar_exact, wilson
 
 
 def cell_probs(
@@ -160,3 +160,127 @@ def mde(
         "note": "Valid for one seed per task and the stated discordance; a different discordance "
         "or repeated-seed cluster structure changes the MDE. Not evidence for equivalence.",
     }
+
+
+def simulate_power_repeated_seed(
+    n_tasks: int,
+    seeds: int,
+    p_base: float,
+    effect: float,
+    *,
+    task_concentration: float,
+    effect_sd: float,
+    alpha: float = 0.05,
+    n_sims: int = 1000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Monte Carlo power of the repeated-seed primary procedure (task-cluster t interval).
+
+    Assumed generative model (all stated in the output): base task pass probability
+    p_t ~ Beta(p_base*k, (1-p_base)*k) with k = task_concentration (small k = heterogeneous,
+    near-deterministic tasks); candidate p'_t = clip(p_t + effect + N(0, effect_sd)); each arm
+    runs `seeds` independent Bernoulli trials per task. `effect` is the pre-clipping shift, so the
+    realised mean difference is slightly smaller near the 0/1 boundaries. Rejection = the
+    (1-alpha) interval excludes 0 and is not degenerate. Simulation only.
+    """
+    if n_tasks < 2 or seeds < 1 or task_concentration <= 0 or effect_sd < 0:
+        raise ValueError("need n_tasks >= 2, seeds >= 1, task_concentration > 0, effect_sd >= 0")
+    if not 0 < p_base < 1:
+        raise ValueError("p_base must be in (0, 1)")
+    rng = random.Random(seed)
+    rej = 0
+    for _ in range(n_sims):
+        diffs = []
+        for _ in range(n_tasks):
+            p = rng.betavariate(p_base * task_concentration, (1 - p_base) * task_concentration)
+            pc = min(1.0, max(0.0, p + effect + rng.gauss(0.0, effect_sd)))
+            sb = sum(rng.random() < p for _ in range(seeds))
+            sc = sum(rng.random() < pc for _ in range(seeds))
+            diffs.append((sc - sb) / seeds)
+        iv = cluster_t_interval(diffs, 1 - alpha)
+        rej += (not iv["degenerate"]) and not (iv["lower"] <= 0 <= iv["upper"])  # type: ignore[operator]
+    p = rej / n_sims
+    lo, hi = wilson(rej, n_sims, 0.95)
+    return {
+        "kind": "simulation", "procedure": "task_cluster_t_interval", "alpha": alpha,
+        "assumptions": {"n_tasks": n_tasks, "seeds_per_task": seeds, "p_base": p_base,
+                        "effect": effect, "task_concentration": task_concentration,
+                        "effect_sd": effect_sd},
+        "n_sims": n_sims, "seed": seed, "rejection_rate": p,
+        "mc_se": math.sqrt(p * (1 - p) / n_sims), "mc_ci95": [lo, hi],
+    }  # fmt: skip
+
+
+def mde_repeated_seed(
+    n_tasks: int,
+    seeds: int,
+    p_base: float,
+    *,
+    task_concentration: float,
+    effect_sd: float,
+    alpha: float = 0.05,
+    power: float = 0.8,
+    step: float = 0.02,
+    n_sims: int = 1000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Smallest grid effect whose SIMULATED power >= target (first crossing; None if none up to 1).
+
+    Same assumptions as simulate_power_repeated_seed; power at each grid point has Monte Carlo
+    error (reported at the crossing), so treat the MDE as approximate to about one grid step.
+    """
+    found: float | None = None
+    at: dict[str, Any] | None = None
+    for i in range(1, int((1 - p_base) / step) + 1):
+        eff = round(i * step, 10)
+        r = simulate_power_repeated_seed(
+            n_tasks, seeds, p_base, eff, task_concentration=task_concentration,
+            effect_sd=effect_sd, alpha=alpha, n_sims=n_sims, seed=seed,
+        )  # fmt: skip
+        if r["rejection_rate"] >= power:
+            found, at = eff, r
+            break
+    return {
+        "kind": "simulation", "mde": found, "target_power": power, "alpha": alpha,
+        "grid_step": step, "n_sims": n_sims, "seed": seed, "power_at_mde": at,
+        "assumptions": {"n_tasks": n_tasks, "seeds_per_task": seeds, "p_base": p_base,
+                        "task_concentration": task_concentration, "effect_sd": effect_sd},
+        "note": "Depends strongly on task_concentration and effect_sd, which must be assumed or "
+        "estimated from pilot data. Not evidence for equivalence.",
+    }  # fmt: skip
+
+
+def mde_for_comparison(
+    comparison: dict[str, Any],
+    *,
+    discordance: float | None = None,
+    task_concentration: float | None = None,
+    effect_sd: float | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """MDE/sensitivity block for a comparison, with an explicit `status`.
+
+    Single-seed design -> exact McNemar MDE (needs `discordance`). Repeated-seed design -> the
+    clustered simulation MDE (needs `task_concentration` and `effect_sd`). A missing assumption
+    gives status "unavailable" with a reason; a single-seed MDE is never substituted for a
+    repeated-seed design. Baseline rate and size come from the comparison's base arm.
+    """
+    d, base = comparison["design"], comparison["base"]
+    p_base = base["pass_rate"]
+    if d["single_seed_per_task"]:
+        if discordance is None:
+            return {"status": "unavailable", "reason": "assumption_required: discordance"}
+        r = mde(d["n_tasks"], p_base, discordance, **kwargs)
+        return {"status": "available", "design": "single_seed_exact_mcnemar", "result": r}
+    if task_concentration is None or effect_sd is None:
+        return {"status": "unavailable",
+                "reason": "assumption_required: task_concentration and effect_sd"}  # fmt: skip
+    if not 0 < p_base < 1:
+        return {"status": "unavailable", "reason": "baseline_pass_rate_on_boundary"}
+    r = mde_repeated_seed(
+        d["n_tasks"], d["seeds_per_task"][0], p_base,
+        task_concentration=task_concentration, effect_sd=effect_sd, **kwargs,
+    )  # fmt: skip
+    note = d["seeds_per_task"][0] != d["seeds_per_task"][1]
+    return {"status": "available", "design": "repeated_seed_cluster_simulation", "result": r,
+            "unbalanced_seeds_approximated_with_min": note}  # fmt: skip

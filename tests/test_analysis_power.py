@@ -45,3 +45,34 @@ def test_mde_exact_vs_simulation_and_assumption_sensitivity() -> None:
     s = mde(40, 0.5, 0.3, step=0.02, method="simulation", n_sims=400, seed=5)
     assert s["kind"] == "simulation" and s["mde"] is not None
     assert mde(5, 0.5, 0.3)["mde"] is None  # nothing detectable at n=5
+
+
+def test_repeated_seed_power_is_deterministic_and_sane() -> None:
+    from proving_ground.analysis.power import simulate_power_repeated_seed as sim
+
+    kw = dict(task_concentration=2.0, effect_sd=0.1, n_sims=400, seed=3)
+    a = sim(30, 3, 0.5, 0.0, **kw)  # type: ignore[arg-type]
+    assert a == sim(30, 3, 0.5, 0.0, **kw)  # type: ignore[arg-type]
+    assert a["kind"] == "simulation" and a["assumptions"]["task_concentration"] == 2.0
+    assert a["rejection_rate"] <= 0.05 + 4 * a["mc_se"] + 0.02  # null: near alpha
+    big = sim(30, 3, 0.5, 0.3, **kw)  # type: ignore[arg-type]
+    assert big["rejection_rate"] > 0.8 and big["rejection_rate"] > a["rejection_rate"]
+
+
+def test_mde_for_comparison_status_never_substitutes_single_seed() -> None:
+    from analysis_helpers import arms, row
+
+    from proving_ground.analysis import compare
+    from proving_ground.analysis.power import mde_for_comparison
+
+    b, c = arms({"both": 10, "neither": 10, "candidate_only": 5})
+    single = compare(b, c, confidence=0.9, bootstrap_resamples=100)
+    assert mde_for_comparison(single)["status"] == "unavailable"
+    ok = mde_for_comparison(single, discordance=0.3)
+    assert ok["status"] == "available" and ok["design"] == "single_seed_exact_mcnemar"
+    bm = [row(f"t{i}", s, i % 2 == 0) for i in range(6) for s in range(3)]
+    multi = compare(bm, bm, confidence=0.9, bootstrap_resamples=100)
+    u = mde_for_comparison(multi, discordance=0.3)  # single-seed assumption must not be accepted
+    assert u["status"] == "unavailable" and "task_concentration" in u["reason"]
+    av = mde_for_comparison(multi, task_concentration=2.0, effect_sd=0.1, n_sims=50, step=0.2)
+    assert av["status"] == "available" and av["design"] == "repeated_seed_cluster_simulation"

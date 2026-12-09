@@ -83,3 +83,35 @@ def test_simulated_gate_null_and_effect() -> None:
     assert null["verdict_rates"]["fail"] <= 0.02
     assert bad["verdict_rates"]["fail"] > 0.9
     assert bad["verdict_rates"]["pass"] == 0
+
+
+def _seeds(n_tasks: int, flips: int = 2) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    from analysis_helpers import row
+
+    base = [row(f"t{i}", s, True) for i in range(n_tasks) for s in range(3)]
+    cand = [row(f"t{i}", s, not (i < flips and s == 0)) for i in range(n_tasks) for s in range(3)]
+    return base, cand
+
+
+def test_repeated_seed_gate_pass_only_inside_validated_domain() -> None:
+    b, c = _seeds(30)
+    out = check_gate(b, c, policy(), bootstrap_resamples=200)
+    assert out["comparison"]["estimate"]["method"] == "task_cluster_t_interval"
+    assert out["gate"]["verdict"] == "pass"
+    b, c = _seeds(12)  # same pattern, below the validated floor -> never a verdict
+    g = check_gate(b, c, policy(min_pairs=5), bootstrap_resamples=200)["gate"]
+    assert g["verdict"] == "inconclusive" and "unvalidated_small_sample" in g["reasons"][0]
+
+
+def test_degenerate_repeated_seed_gate_is_inconclusive() -> None:
+    b, c = _seeds(30, flips=0)  # every task difference is exactly 0
+    g = check_gate(b, c, policy(), bootstrap_resamples=200)["gate"]
+    assert g["verdict"] == "inconclusive"
+    assert "degenerate_zero_variance" in " ".join(g["reasons"])
+    assert g["evidence"]["ci"][1] > 0  # widened by the zero-event bound, not [0, 0]
+
+
+def test_cost_gate_inconclusive_with_few_successes() -> None:
+    # 40 tasks but only 5 resolved per arm: cost-per-resolved bootstrap is outside validated domain
+    t = {"both": 5, "neither": 35}
+    assert verdict(t, cost_ratio_max=1.25, cand_cost=3.0) == "inconclusive"

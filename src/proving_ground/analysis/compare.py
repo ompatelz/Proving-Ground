@@ -6,11 +6,13 @@ from typing import Any
 
 from proving_ground.analysis.rows import PairedSet, pair_rows
 from proving_ground.analysis.stats import (
+    cluster_t_interval,
+    expanded_percentile_interval,
     mcnemar_exact,
     newcombe_paired,
-    percentile_interval,
     wilson,
 )
+from proving_ground.analysis.validity import cost_support, design_support
 
 ANALYSIS_VERSION = "pg-analysis/1"
 COMPARISON_SCHEMA = "pg-comparison/1"
@@ -45,9 +47,15 @@ def _metrics(aggs: list[Agg]) -> dict[str, float | None]:
     return out
 
 
-def _arm(k: int, n: int, confidence: float) -> dict[str, Any]:
+def _arm(k: int, n: int, confidence: float, independent: bool) -> dict[str, Any]:
+    # Wilson assumes independent trials: only emitted for one seed per task, else null.
     lo, hi = wilson(k, n, confidence)
-    return {"n_pairs": n, "resolved": k, "pass_rate": k / n if n else None, "wilson_ci": [lo, hi]}
+    return {
+        "n_pairs": n,
+        "resolved": k,
+        "pass_rate": k / n if n else None,
+        "wilson_ci": [lo, hi] if independent else None,
+    }
 
 
 def compare_paired(
@@ -123,30 +131,47 @@ def compare_paired(
         ok = len(draws[k])
         boot[k] = {
             "estimate": point[k],
-            "ci": list(percentile_interval(draws[k], confidence)) if ok > 1 else None,
+            "ci": list(expanded_percentile_interval(draws[k], confidence, len(aggs)))
+            if ok > 1 and len(aggs) > 1
+            else None,
             "undefined_resample_fraction": 1 - ok / bootstrap_resamples,
         }
 
     q_boot = boot["quality_diff"]["ci"]
     if single_seed:
         diff, lo, hi = newcombe_paired(
-            table["both"], table["base_only"], table["candidate_only"], table["neither"], confidence
+            table["both"],
+            table["base_only"],
+            table["candidate_only"],
+            table["neither"],
+            confidence,
+            continuity=True,
         )
         estimate = {
-            "method": "mcnemar_exact+newcombe_paired",
+            "method": "mcnemar_exact+newcombe_paired_cc",
             "difference": diff,
             "ci": [lo, hi],
             "p_value_two_sided": mcnemar_exact(table["base_only"], table["candidate_only"]),
         }
     else:
+        # Primary: Student-t on per-task differences (task = cluster). The percentile bootstrap
+        # under-covered at small n in simulation, so it is descriptive only (docs/STATS.md).
+        iv = (
+            cluster_t_interval([(a[2] - a[1]) / a[0] for a in aggs], confidence)
+            if len(aggs) > 1
+            else None
+        )
         estimate = {
-            "method": "paired_cluster_bootstrap_percentile",
+            "method": "task_cluster_t_interval",
             "difference": point["quality_diff"],
-            "ci": q_boot,
+            "ci": [iv["lower"], iv["upper"]] if iv else None,
             "p_value_two_sided": None,
+            "interval_degenerate": bool(iv and iv["degenerate"]),
         }
     estimate["confidence"] = confidence
     estimate["bootstrap_ci_secondary"] = q_boot
+    estimate["bootstrap_ci_degenerate"] = bool(q_boot and q_boot[0] == q_boot[1])
+    estimate["bootstrap_ci_role"] = "descriptive_only_not_validated_for_gating"
 
     n_base, n_cand = sum(a[1] for a in aggs), sum(a[2] for a in aggs)
     n_cost = sum(a[3] for a in aggs)
@@ -155,6 +180,8 @@ def compare_paired(
         "n_pairs_cost_missing": n_cost_missing,
         "complete": n_cost_missing == 0,
         "metrics": {k: boot[k] for k in METRICS[1:]},
+        "interval_method": "task_cluster_expanded_percentile_bootstrap",
+        "conditioning": "zero-success resamples dropped; see undefined_resample_fraction",
         "undefined_reasons": {
             arm: "zero_successes"
             for arm, v in (
@@ -164,28 +191,30 @@ def compare_paired(
             if v is None and n_cost
         },
     }
+    cost["validation"] = cost_support(cost, len(tasks), (n_base, n_cand))
+    design = {
+        "n_tasks": len(tasks),
+        "n_pairs": n_pairs,
+        "single_seed_per_task": single_seed,
+        "seeds_per_task": [min(a[0] for a in aggs), max(a[0] for a in aggs)],
+    }
     return {
         "schema": COMPARISON_SCHEMA,
         "analysis_version": ANALYSIS_VERSION,
         "kind": "observed",
         "confidence": confidence,
         "matched_set_hash": paired.matched_set_hash,
-        "design": {
-            "n_tasks": len(tasks),
-            "n_pairs": n_pairs,
-            "single_seed_per_task": single_seed,
-            "seeds_per_task": [min(a[0] for a in aggs), max(a[0] for a in aggs)],
-        },
+        "design": design,
+        "design_support": design_support(design, estimate),
         "exclusions": {
             "n_expected_pairs": paired.n_expected,
             "n_excluded": len(paired.exclusions),
             "excluded_fraction": len(paired.exclusions) / paired.n_expected,
             "items": paired.exclusions,
         },
-        "base": _arm(n_base, n_pairs, confidence),
-        "candidate": _arm(n_cand, n_pairs, confidence),
-        "wilson_note": "Wilson intervals treat trials as independent; "
-        "not valid for repeated seeds on the same task",
+        "base": _arm(n_base, n_pairs, confidence, single_seed),
+        "candidate": _arm(n_cand, n_pairs, confidence, single_seed),
+        "wilson_note": "Wilson assumes independent trials; null when tasks have repeated seeds",
         "paired_table": table,
         "estimate": estimate,
         "bootstrap": {"resamples": bootstrap_resamples, "seed": bootstrap_seed, "unit": "task"},

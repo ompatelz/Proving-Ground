@@ -8,6 +8,7 @@ from typing import Any
 from proving_ground.analysis.compare import ANALYSIS_VERSION, COMPARISON_SCHEMA, compare
 from proving_ground.analysis.power import cell_probs, draw_table
 from proving_ground.analysis.stats import newcombe_paired, wilson
+from proving_ground.analysis.validity import MIN_TASKS_SINGLE_SEED
 from proving_ground.contracts import fingerprint
 
 POLICY_SCHEMA = "pg-gate-policy/1"
@@ -76,6 +77,10 @@ def _cost_criterion(policy: GatePolicy, cost: Mapping[str, Any]) -> tuple[str, s
     m = cost["metrics"]["cost_per_resolved_ratio"]
     if not cost["complete"]:
         return INCONCLUSIVE, "cost_data_incomplete"
+    if not cost["validation"]["supported"]:
+        return INCONCLUSIVE, "cost_interval_unvalidated: " + "; ".join(
+            cost["validation"]["reasons"]
+        )
     if m["estimate"] is None or m["ci"] is None:
         zero = ", ".join(f"{k}: {v}" for k, v in cost["undefined_reasons"].items())
         return INCONCLUSIVE, f"cost_per_resolved_undefined ({zero or 'zero cost'})"
@@ -98,8 +103,10 @@ def evaluate_gate(
     if comparison["confidence"] != policy.confidence:
         raise ValueError("comparison confidence differs from policy confidence; recompute")
     est, design, excl = comparison["estimate"], comparison["design"], comparison["exclusions"]
-    lo, hi = est["ci"]
     guards: list[str] = []
+    support = comparison["design_support"]
+    guards += [f"design_unsupported: {r}" for r in support["reasons"]]
+    lo, hi = est["ci"] or (float("-inf"), float("inf"))
     if design["n_tasks"] < policy.min_pairs:
         guards.append(f"insufficient_tasks: {design['n_tasks']} < {policy.min_pairs}")
     if excl["excluded_fraction"] > policy.max_excluded_fraction:
@@ -138,7 +145,8 @@ def evaluate_gate(
             "n_pairs": design["n_pairs"],
             "excluded_fraction": excl["excluded_fraction"],
             "difference": est["difference"],
-            "ci": [lo, hi],
+            "ci": est["ci"],
+            "design_support": support,
             "method": est["method"],
             "cost_per_resolved_ratio": comparison["cost"]["metrics"]["cost_per_resolved_ratio"],
             "mde": dict(mde) if mde is not None else None,
@@ -177,7 +185,11 @@ def simulate_gate(
     for _ in range(n_sims):
         t = draw_table(rng, n_tasks, cells)
         _, lo, hi = newcombe_paired(t[0], t[1], t[2], t[3], policy.confidence)
-        counts[INCONCLUSIVE if n_tasks < policy.min_pairs else quality_verdict(policy, lo, hi)] += 1
+        counts[
+            INCONCLUSIVE
+            if n_tasks < max(policy.min_pairs, MIN_TASKS_SINGLE_SEED)
+            else quality_verdict(policy, lo, hi)
+        ] += 1
     out: dict[str, Any] = {
         "kind": "simulation",
         "policy_digest": policy.digest,
