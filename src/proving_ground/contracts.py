@@ -31,6 +31,7 @@ class Task:
     files: tuple[tuple[str, str], ...]
     writable_paths: tuple[str, ...]
     scorer: str
+    issue: str = ""  # shown to agents; omitted from the digest when empty (v1 hashes unchanged)
 
     def __post_init__(self) -> None:
         if not self.task_id or not self.suite_version or not self.scorer:
@@ -48,6 +49,8 @@ class Task:
         spec = asdict(self)
         spec["files"] = sorted(self.files)
         spec["writable_paths"] = sorted(self.writable_paths)
+        if not spec["issue"]:
+            del spec["issue"]
         return fingerprint(spec)
 
 

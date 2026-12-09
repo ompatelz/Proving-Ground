@@ -1,0 +1,31 @@
+{
+ "schema": 1,
+ "synthetic": true,
+ "default": {
+  "content": "pong",
+  "prompt_tokens": 5,
+  "completion_tokens": 2
+ },
+ "entries": {
+  "92d6a5f6dde15a6f7d7ef31ee0784350389b69a363c32ecc8552f677d43e17dc": {
+   "content": "<file path=\"solution.py\">\ndef add(a, b):\n    return a + b\n</file>",
+   "prompt_tokens": 50,
+   "completion_tokens": 9
+  },
+  "310edf2f4f95b9ee0ebb25a643aebc396c6293dbae14aa43522212ce9eb0069e": {
+   "content": "<file path=\"solution.py\">\ndef wrong():\n    pass\n</file>",
+   "prompt_tokens": 57,
+   "completion_tokens": 6
+  },
+  "2234f3061fec83c6b71cade60f276d8c0100cf760d2839a25f1b56928431b383": {
+   "content": "<file path=\"solution.py\">\ndef is_even(n):\n    return n % 2 == 0\n</file>",
+   "prompt_tokens": 54,
+   "completion_tokens": 10
+  },
+  "980d76e7eb99f60b6bb3a9da7daa531fb61ed0e63a1211de5e1828a22025ef75": {
+   "content": "<file path=\"solution.py\">\ndef wrong():\n    pass\n</file>",
+   "prompt_tokens": 55,
+   "completion_tokens": 6
+  }
+ }
+}
