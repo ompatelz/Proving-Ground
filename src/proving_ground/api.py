@@ -14,7 +14,7 @@ from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from psycopg_pool import ConnectionPool
 
-from proving_ground import artifact_api, comparisons, leases, registry, views
+from proving_ground import annotations_api, artifact_api, comparisons, leases, registry, views
 from proving_ground.db import Conn, make_pool
 
 JSONBody = Body(...)
@@ -270,6 +270,7 @@ def create_app(
         return StreamingResponse(stream(), media_type="text/event-stream")
 
     artifact_api.register(app, pool, reader, writer)
+    annotations_api.register(app, pool, reader, writer)
     return app
 
 
