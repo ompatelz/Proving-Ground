@@ -1,0 +1,1390 @@
+{
+ "schema_version": 1,
+ "synthetic": true,
+ "trials": [
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-001",
+   "trial_id": "run-live-syn-001-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-001",
+   "trial_id": "run-live-syn-001-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1585,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-001",
+   "trial_id": "run-live-syn-001-s2",
+   "wall_s": 129.7
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0846,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-002",
+   "trial_id": "run-live-syn-002-s0",
+   "wall_s": 156.8
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.162,
+   "failure_tags": [
+    "wrong_fix"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-002",
+   "trial_id": "run-live-syn-002-s1",
+   "wall_s": 319.6
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-002",
+   "trial_id": "run-live-syn-002-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-003",
+   "trial_id": "run-live-syn-003-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-003",
+   "trial_id": "run-live-syn-003-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-003",
+   "trial_id": "run-live-syn-003-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-004",
+   "trial_id": "run-live-syn-004-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1277,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-004",
+   "trial_id": "run-live-syn-004-s1",
+   "wall_s": 266.2
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-004",
+   "trial_id": "run-live-syn-004-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1089,
+   "failure_tags": [
+    "wrong_file"
+   ],
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-005",
+   "trial_id": "run-live-syn-005-s0",
+   "wall_s": 382.3
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.072,
+   "failure_tags": [
+    "wrong_file"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-005",
+   "trial_id": "run-live-syn-005-s1",
+   "wall_s": 385.3
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-005",
+   "trial_id": "run-live-syn-005-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-006",
+   "trial_id": "run-live-syn-006-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0783,
+   "failure_tags": [
+    "wrong_fix"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-006",
+   "trial_id": "run-live-syn-006-s1",
+   "wall_s": 87.3
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1389,
+   "failure_tags": [
+    "wrong_file"
+   ],
+   "resolved": false,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-006",
+   "trial_id": "run-live-syn-006-s2",
+   "wall_s": 306.5
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0879,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-007",
+   "trial_id": "run-live-syn-007-s0",
+   "wall_s": 179.2
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-007",
+   "trial_id": "run-live-syn-007-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1133,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-007",
+   "trial_id": "run-live-syn-007-s2",
+   "wall_s": 334.8
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1039,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-008",
+   "trial_id": "run-live-syn-008-s0",
+   "wall_s": 250.8
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0981,
+   "failure_tags": [
+    "wrong_file"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-008",
+   "trial_id": "run-live-syn-008-s1",
+   "wall_s": 157.2
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1424,
+   "failure_tags": [
+    "wrong_file"
+   ],
+   "resolved": false,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-008",
+   "trial_id": "run-live-syn-008-s2",
+   "wall_s": 97.1
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1172,
+   "failure_tags": [
+    "wrong_file"
+   ],
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-009",
+   "trial_id": "run-live-syn-009-s0",
+   "wall_s": 340.4
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1391,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-009",
+   "trial_id": "run-live-syn-009-s1",
+   "wall_s": 95.6
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.127,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-009",
+   "trial_id": "run-live-syn-009-s2",
+   "wall_s": 346.0
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-010",
+   "trial_id": "run-live-syn-010-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-010",
+   "trial_id": "run-live-syn-010-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-010",
+   "trial_id": "run-live-syn-010-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-011",
+   "trial_id": "run-live-syn-011-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-011",
+   "trial_id": "run-live-syn-011-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-011",
+   "trial_id": "run-live-syn-011-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-012",
+   "trial_id": "run-live-syn-012-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-012",
+   "trial_id": "run-live-syn-012-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-012",
+   "trial_id": "run-live-syn-012-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 3,
+   "cost_usd": 0.1418,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "infra_failed",
+   "task_id": "syn-013",
+   "trial_id": "run-live-syn-013-s0",
+   "wall_s": 250.9
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-013",
+   "trial_id": "run-live-syn-013-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-013",
+   "trial_id": "run-live-syn-013-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-014",
+   "trial_id": "run-live-syn-014-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.077,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-014",
+   "trial_id": "run-live-syn-014-s1",
+   "wall_s": 346.6
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-014",
+   "trial_id": "run-live-syn-014-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.121,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-015",
+   "trial_id": "run-live-syn-015-s0",
+   "wall_s": 178.4
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1037,
+   "failure_tags": [
+    "wrong_fix"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-015",
+   "trial_id": "run-live-syn-015-s1",
+   "wall_s": 148.0
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-015",
+   "trial_id": "run-live-syn-015-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-016",
+   "trial_id": "run-live-syn-016-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1473,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-016",
+   "trial_id": "run-live-syn-016-s1",
+   "wall_s": 158.8
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-016",
+   "trial_id": "run-live-syn-016-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-017",
+   "trial_id": "run-live-syn-017-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1542,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-017",
+   "trial_id": "run-live-syn-017-s1",
+   "wall_s": 384.1
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0957,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-017",
+   "trial_id": "run-live-syn-017-s2",
+   "wall_s": 233.1
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.138,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-018",
+   "trial_id": "run-live-syn-018-s0",
+   "wall_s": 194.8
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-018",
+   "trial_id": "run-live-syn-018-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.133,
+   "failure_tags": [
+    "wrong_file"
+   ],
+   "resolved": false,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-018",
+   "trial_id": "run-live-syn-018-s2",
+   "wall_s": 229.1
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1579,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-019",
+   "trial_id": "run-live-syn-019-s0",
+   "wall_s": 95.5
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.155,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-019",
+   "trial_id": "run-live-syn-019-s1",
+   "wall_s": 251.5
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-019",
+   "trial_id": "run-live-syn-019-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-020",
+   "trial_id": "run-live-syn-020-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1478,
+   "failure_tags": [
+    "wrong_file"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-020",
+   "trial_id": "run-live-syn-020-s1",
+   "wall_s": 224.5
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1539,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-020",
+   "trial_id": "run-live-syn-020-s2",
+   "wall_s": 191.5
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.116,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-021",
+   "trial_id": "run-live-syn-021-s0",
+   "wall_s": 107.7
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1224,
+   "failure_tags": [
+    "wrong_fix"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-021",
+   "trial_id": "run-live-syn-021-s1",
+   "wall_s": 267.3
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-021",
+   "trial_id": "run-live-syn-021-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-022",
+   "trial_id": "run-live-syn-022-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1207,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-022",
+   "trial_id": "run-live-syn-022-s1",
+   "wall_s": 370.1
+  },
+  {
+   "attempts": 3,
+   "cost_usd": 0.0689,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "infra_failed",
+   "task_id": "syn-022",
+   "trial_id": "run-live-syn-022-s2",
+   "wall_s": 103.1
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-023",
+   "trial_id": "run-live-syn-023-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-023",
+   "trial_id": "run-live-syn-023-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-023",
+   "trial_id": "run-live-syn-023-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-024",
+   "trial_id": "run-live-syn-024-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-024",
+   "trial_id": "run-live-syn-024-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0804,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-024",
+   "trial_id": "run-live-syn-024-s2",
+   "wall_s": 226.6
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-025",
+   "trial_id": "run-live-syn-025-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1475,
+   "failure_tags": [
+    "wrong_fix"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-025",
+   "trial_id": "run-live-syn-025-s1",
+   "wall_s": 260.7
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-025",
+   "trial_id": "run-live-syn-025-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.098,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-026",
+   "trial_id": "run-live-syn-026-s0",
+   "wall_s": 297.6
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0758,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-026",
+   "trial_id": "run-live-syn-026-s1",
+   "wall_s": 365.4
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-026",
+   "trial_id": "run-live-syn-026-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0714,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-027",
+   "trial_id": "run-live-syn-027-s0",
+   "wall_s": 360.6
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-027",
+   "trial_id": "run-live-syn-027-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-027",
+   "trial_id": "run-live-syn-027-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0704,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-028",
+   "trial_id": "run-live-syn-028-s0",
+   "wall_s": 375.1
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-028",
+   "trial_id": "run-live-syn-028-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1074,
+   "failure_tags": [
+    "wrong_fix"
+   ],
+   "resolved": false,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-028",
+   "trial_id": "run-live-syn-028-s2",
+   "wall_s": 130.7
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-029",
+   "trial_id": "run-live-syn-029-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-029",
+   "trial_id": "run-live-syn-029-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0879,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-029",
+   "trial_id": "run-live-syn-029-s2",
+   "wall_s": 151.3
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-030",
+   "trial_id": "run-live-syn-030-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-030",
+   "trial_id": "run-live-syn-030-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-030",
+   "trial_id": "run-live-syn-030-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0845,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-031",
+   "trial_id": "run-live-syn-031-s0",
+   "wall_s": 389.8
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1188,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-031",
+   "trial_id": "run-live-syn-031-s1",
+   "wall_s": 178.8
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1478,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-031",
+   "trial_id": "run-live-syn-031-s2",
+   "wall_s": 166.4
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0895,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-032",
+   "trial_id": "run-live-syn-032-s0",
+   "wall_s": 52.6
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-032",
+   "trial_id": "run-live-syn-032-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0752,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-032",
+   "trial_id": "run-live-syn-032-s2",
+   "wall_s": 137.1
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-033",
+   "trial_id": "run-live-syn-033-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1457,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-033",
+   "trial_id": "run-live-syn-033-s1",
+   "wall_s": 97.3
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1609,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-033",
+   "trial_id": "run-live-syn-033-s2",
+   "wall_s": 114.9
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-034",
+   "trial_id": "run-live-syn-034-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-034",
+   "trial_id": "run-live-syn-034-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1648,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-034",
+   "trial_id": "run-live-syn-034-s2",
+   "wall_s": 254.5
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1262,
+   "failure_tags": [
+    "wrong_fix"
+   ],
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-035",
+   "trial_id": "run-live-syn-035-s0",
+   "wall_s": 116.5
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-035",
+   "trial_id": "run-live-syn-035-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0928,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-035",
+   "trial_id": "run-live-syn-035-s2",
+   "wall_s": 317.8
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0675,
+   "failure_tags": [
+    "wrong_fix"
+   ],
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-036",
+   "trial_id": "run-live-syn-036-s0",
+   "wall_s": 295.9
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-036",
+   "trial_id": "run-live-syn-036-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-036",
+   "trial_id": "run-live-syn-036-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0727,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-037",
+   "trial_id": "run-live-syn-037-s0",
+   "wall_s": 369.0
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 1,
+   "status": "running",
+   "task_id": "syn-037",
+   "trial_id": "run-live-syn-037-s1",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-037",
+   "trial_id": "run-live-syn-037-s2",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0785,
+   "failure_tags": [
+    "wrong_fix"
+   ],
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-038",
+   "trial_id": "run-live-syn-038-s0",
+   "wall_s": 298.0
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1534,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-038",
+   "trial_id": "run-live-syn-038-s1",
+   "wall_s": 350.1
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1451,
+   "failure_tags": [
+    "budget_exhausted"
+   ],
+   "resolved": false,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-038",
+   "trial_id": "run-live-syn-038-s2",
+   "wall_s": 288.7
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 0,
+   "status": "running",
+   "task_id": "syn-039",
+   "trial_id": "run-live-syn-039-s0",
+   "wall_s": null
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1009,
+   "failure_tags": [
+    "wrong_fix"
+   ],
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-039",
+   "trial_id": "run-live-syn-039-s1",
+   "wall_s": 266.4
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1387,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 2,
+   "status": "scored",
+   "task_id": "syn-039",
+   "trial_id": "run-live-syn-039-s2",
+   "wall_s": 296.5
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0856,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-040",
+   "trial_id": "run-live-syn-040-s0",
+   "wall_s": 149.1
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.1292,
+   "failure_tags": [],
+   "resolved": true,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-040",
+   "trial_id": "run-live-syn-040-s1",
+   "wall_s": 104.7
+  },
+  {
+   "attempts": 1,
+   "cost_usd": null,
+   "failure_tags": [],
+   "resolved": null,
+   "seed": 2,
+   "status": "running",
+   "task_id": "syn-040",
+   "trial_id": "run-live-syn-040-s2",
+   "wall_s": null
+  }
+ ]
+}
