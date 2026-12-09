@@ -16,7 +16,7 @@ data, placeholder statistics) and are not evaluation results. Regenerate with
 `python dashboard/tools/make_fixtures.py`.
 
 ## Run it against the real backend (verified on this machine, 2026-12-09)
-The browser never holds an API token: `tools/serve.py` serves the page and forwards `GET /v1/...` only, adding the read token.
+The browser never holds an API token. `tools/serve.py` serves only the dashboard files and forwards six read routes (`/v1/runs`, `/v1/runs/{id}`, `/v1/runs/{id}/trials`, `/v1/trials/{id}`, `/v1/comparisons`, `/v1/comparisons/{id}`) with the read token. It answers only to its own Host (`127.0.0.1:PORT` or `localhost:PORT`, which blocks DNS rebinding), refuses cross-site Origins, never follows redirects, and the `--api` URL must be https (http only for localhost, no credentials, path or query).
 ```
 docker run -d --name pg-db -e POSTGRES_USER=pg -e POSTGRES_PASSWORD=pg -e POSTGRES_DB=pg -p 127.0.0.1:55433:5432 postgres:17-alpine
 export PG_DATABASE_URL=postgresql://pg:pg@127.0.0.1:55433/pg PG_API_TOKEN=<write> PG_READ_TOKEN=<read>
