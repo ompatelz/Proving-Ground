@@ -79,30 +79,49 @@ The proxy **enforces a ledger**; it does not guarantee what a provider invoices.
   batch discounts and provider-side changes, nothing is guaranteed: use provider-side limits too.
 - Verification uses mock transports and cassettes only; no real provider was called.
 
-## Imported-suite binding, controls, flakiness
+## Imported-suite binding, execution, controls, flakiness
 
-- `POST /v1/suites/bind` takes a verified `pg-suite/1` suite, the `expected_suite_hash` the caller
-  trusts, per-task digest-pinned `images` (where the importer left `image` null) and a trusted
-  `scorer` {id, digest-pinned image, command}. It stores one immutable plan per task (repo, base
-  and setup commit, image digest, setup steps, tags, limits, F2P/P2P case sets, scorer identity).
-  Gold patches, test patches and test files go to `task_hidden`, which no read model selects.
-  Unkeyed hashes prove consistency, not authorship: the write token is the trust anchor
-  (`bound_by`). Rebinding a version differently is a 409; the tables reject UPDATE/DELETE.
-- `binding.evaluate_cases` is the enforced rule for bound tasks: resolved only if every F2P and
-  P2P case is present and `passed`; missing, skipped, errored or failed required cases are not
-  success. It rejects duplicate/invalid case data with ValueError. **It is not yet called by a worker**: bound tasks are not executable, and `POST /v1/runs`
-  on a bound suite returns 501 rather than faking a result.
-- `POST /v1/suites/controls` **attests** an executable suite version from a finished run the writer
-  calls gold (all tasks resolved) and one called empty (none resolved). Each attempt is appended
-  (never rewritten, failed attempts included) with the runs' agent adapter and config hash as
-  evidence. `GET /v1/suites/{id}` derives `controls_attested` from the latest qualifying evidence and
-  always reports `controls_verified: false`: nothing proves the submissions were the real gold patch
-  or an empty one until a trusted control-run path exists. Nothing blocks runs on unattested suites.
-- `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` plus p50/p95 latency of
-  agent-side trials; trial detail carries `analysis_tags` (status-derived rules; traces have no tool
-  events yet, so loop/edit heuristics cannot fire).
+**Binding.** `POST /v1/suites/bind` takes a verified `pg-suite/1` suite, the `expected_suite_hash`
+the caller trusts, digest-pinned `images` (where the importer left `image` null) and a trusted
+`scorer` {id, digest-pinned image, command}. It stores one immutable plan per task (repo, base and
+setup commit, issue text, image digest, setup steps, tags, limits, F2P/P2P sets, scorer identity),
+registers an executable suite version, and keeps gold/test material in `task_hidden`, which no read
+model selects. Unkeyed hashes prove consistency, not authorship: the write token is the trust anchor.
+
+**Execution of bound tasks** (`bound_exec.py`, `agent_runtime/bound_runner.py`). Image contract:
+the task image has `python3`, the repository at `/repo` checked out at the plan's base commit, and
+the label `pg.base_commit=<sha>`; the trusted scoring command and its tooling must live *outside*
+`/repo` (agents can overwrite repo files). The image reference must resolve locally (never pulled)
+to the pinned digest and label, otherwise the trial is `scorer_error`, not an agent failure.
+1. Export: a no-network container (non-root, read-only, caps dropped, plan limits) lists the repo's
+   text files (<=2000 files, <=8 MB, <=256 KB each) and the worker builds the agent bundle from them
+   plus `issue_text`. Hints, gold and tests are never sent.
+2. Agent: unchanged sandbox and budget proxy. The submission is full-file replacements of existing
+   or new paths (`replacements`); unified-diff submissions are not accepted. Paths that are
+   unsafe, under `.git`, symlinks or outside the repo make the trial `agent_error`.
+3. Score: a *fresh* no-network container from the same image (root with all caps dropped, since the
+   repo tree is root-owned; no mounts) applies the replacements, then restores the files the hidden
+   tests touch, writes the hidden `test_files`/applies `test_patch`, runs the setup steps and the
+   trusted command, which must write a JSON list of `{name, status}` to `$PG_CASES`. Names must
+   equal the plan's F2P/P2P identifiers (a log parser for a real harness is the scorer's job).
+4. Verdict: `binding.evaluate_cases` - resolved only if every F2P and P2P case is present and
+   `passed`. Missing, skipped, errored, duplicate or malformed reports are never success.
+`scorer.image` is recorded provenance; scoring runs in the task image. Hostile repository code
+shares the container with the scoring command and could forge the case report: the threat model is
+cooperative or merely buggy agents, not an adversary that has code execution in the scorer. The
+unified-diff applier is strict (text only, exact context, no renames or binary hunks).
+
+**Controls.** `POST /v1/suites/{id}/controls/run?version=` creates (idempotently) a gold and an empty
+run using server-created agents (adapter `control_gold` / `control_empty`, which `POST /v1/agents`
+cannot register): gold submits the hidden gold patch, empty submits nothing, both are scored by the
+same path with no agent container. `POST /v1/suites/controls` records an append-only attempt;
+`controls_verified` is true only when the latest passing attempts used those control adapters, while
+`controls_attested` also covers writer-chosen runs. A bound suite refuses runs from any other agent
+(409) until controls are verified.
+
+**Flakiness.** `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` and p50/p95
+latency; trial detail carries `analysis_tags` (status-derived; traces have no tool events yet).
 
 ## Known gaps
-Imported tasks are bound and verified but not executable (no repo materialisation or image-bound
-scorer, so no hostile-code-safe SWE-bench path yet); artifact retention/deletion is in PR14; static bearer
+No SWE-bench result has been produced: execution is tested only on a locally built synthetic repo image, there is no log-parser scorer for real harness output, and the scorer shares a container with the code under test. Agents see at most 8 MB / 2000 text files of a repo, submit full-file replacements only and receive no diff of the original in trial detail. Static bearer
 tokens only; real-provider path never run against a real API; worker not containerized.
