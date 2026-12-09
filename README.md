@@ -1,5 +1,16 @@
 # Proving Ground
 
+Inspect persisted run evidence with:
+
+```powershell
+uv run proving-ground summary --store artifacts/evidence.db --run-id RUN_ID
+```
+
+`controls --store` prints the run ID to stderr before execution and saves all three planned
+trials first. If scoring is interrupted, completed results remain recorded and unfinished
+trials remain visible as pending. This supports inspection; execution resume and worker
+leases are not implemented yet. Summary rejects unknown runs and missing databases.
+
 **A self-hosted evaluation platform that runs coding agents in isolated sandboxes, records their trajectories, and detects quality or cost regressions with paired comparisons.**
 
 **Status:** first local implementation slice: synthetic task contracts, mock submissions, restricted Docker scorer, CLI control report, and quality checks. Docker execution is pending; no real-agent benchmark results exist.
@@ -25,7 +36,7 @@ $env:PG_DOCKER_TESTS = '1'
 uv run pytest -q -m docker
 ```
 
-The CLI returns nonzero when controls fail or infrastructure is unavailable. Reports are created exclusively: choose a new output filename for another run. Gold must pass; empty and bad submissions must fail. These are synthetic controls, not benchmark scores. The default image tag is mutable; use `--image python@sha256:...` to pin an image for recorded experiments.
+Report rows include per-test outcomes (`cases`) and the scorer runner hash; a task resolves only when every case passes and the exit code is 0. Pass `--store PATH` to also append the run to a SQLite evidence store (trials, append-only attempts, one terminal result per trial). The CLI returns nonzero when controls fail or infrastructure is unavailable. Reports are created exclusively: choose a new output filename for another run. Gold must pass; empty and bad submissions must fail. These are synthetic controls, not benchmark scores. The default image tag is mutable; use `--image python@sha256:...` to pin an image for recorded experiments.
 
 This slice accepts allowlisted full-file replacements rather than general unified diffs. It executes submitted Python only inside Docker. The containers use resource limits, read-only mounts/root filesystem, a non-root UID, no network, and dropped capabilities, following the [Docker run reference](https://docs.docker.com/reference/cli/docker/container/run/). Docker is a development boundary, not a validated hostile-code isolation guarantee. Public/untrusted workloads remain gated on runtime validation and hardening.
 

@@ -23,6 +23,11 @@ def load_task(path: Path) -> Task:
     # Read one bounded buffer, including for files that grow after stat().
     with path.open("rb") as stream:
         raw = stream.read(MAX_MANIFEST_BYTES + 1)
+    return loads_task(raw)
+
+
+def loads_task(source: bytes | str) -> Task:
+    raw = source.encode("utf-8") if isinstance(source, str) else source
     if len(raw) > MAX_MANIFEST_BYTES:
         raise ValueError("Manifest exceeds 1 MB limit")
     try:
