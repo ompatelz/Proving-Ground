@@ -291,6 +291,18 @@ def test_definite_pre_dispatch_failures_release_the_reservation(pool):
     assert [s for s, _ in _call_statuses(pool)] == ["released", "released"]
 
 
+def test_ambiguous_4xx_statuses_are_charged_and_stop_at_the_cap(pool):
+    claim, token = _running_trial(pool, budgets={"per_trial_usd": 0.001, "per_run_usd": 5})
+    for status in (408, 499):
+        t = httpx.MockTransport(lambda r, s=status: httpx.Response(s, json={}))
+        with run_server(create_proxy_app(pool, _real_cfg(t))) as url:
+            codes = [_post(url, token).status_code for _ in range(6)]
+        assert 402 in codes and codes.count(502) <= 2
+    led = _ledger(pool, claim["trial_id"])
+    assert led["spent_micro"] > 0 and led["spent_micro"] <= 1000
+    assert all(s != "released" for s, _ in _call_statuses(pool))
+
+
 def test_proxy_bug_after_dispatch_is_charged_not_forgotten(pool, monkeypatch):
     claim, token = _running_trial(pool)
     good = {

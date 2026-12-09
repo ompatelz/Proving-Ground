@@ -164,6 +164,28 @@ def register_agent(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
     return agent_view(conn, agent_id) | {"created": True}
 
 
+def list_suites(conn: Conn, limit: int, offset: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT suite_id, version, suite_hash, task_count, created_at FROM suites"
+        " ORDER BY created_at DESC, suite_id, version LIMIT %s OFFSET %s",
+        (limit, offset),
+    ).fetchall()
+    for r in rows:
+        r["created_at"] = r["created_at"].isoformat()
+    return rows
+
+
+def list_agents(conn: Conn, limit: int, offset: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT agent_id, name, version, adapter, model, created_at FROM agents"
+        " ORDER BY created_at DESC, agent_id LIMIT %s OFFSET %s",
+        (limit, offset),
+    ).fetchall()
+    for r in rows:
+        r["created_at"] = r["created_at"].isoformat()
+    return rows
+
+
 def agent_view(conn: Conn, agent_id: str) -> dict[str, Any]:
     row = conn.execute("SELECT * FROM agents WHERE agent_id=%s", (agent_id,)).fetchone()
     if row is None:

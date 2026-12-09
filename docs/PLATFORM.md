@@ -66,7 +66,8 @@ The proxy **enforces a ledger**; it does not guarantee what a provider invoices.
   times the configured input price, plus the requested `max_tokens` (clamped to
   `PG_MAX_REQUEST_TOKENS`) times the output price. The reservation is atomic across trial, run
   and global caps, so concurrent calls cannot jointly exceed them.
-- Only definite pre-dispatch failures (connect error, HTTP 4xx) release the reservation. Anything
+- Only definite non-billable failures (connect error; HTTP 400/401/403/404/413/422/429, 429 being an
+  assumption that rate-limited requests are not billed) release the reservation. Anything
   after dispatch with an unknown billing result (timeout, lost connection, 5xx, malformed 200, proxy
   or settlement DB failure) is **charged at the reserved maximum** with status `charged_unsettled`
   and an `uncertain: <reason>` detail. A crash or reaped attempt is closed the same way.

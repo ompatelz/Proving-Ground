@@ -24,6 +24,9 @@ from proving_ground.contracts import fingerprint
 from proving_ground.db import Conn
 
 MAX_BODY = 256_000
+# Statuses documented by OpenAI-compatible providers as rejected before generation (auth,
+# validation, rate limit). 429 is assumed unbilled; every other 4xx (408, 409, 499, ...) is charged.
+NOT_BILLED_STATUSES = frozenset({400, 401, 403, 404, 413, 422, 429})
 
 
 @dataclass
@@ -132,8 +135,10 @@ def _upstream(
         raise UpstreamError("ConnectError", billed_unknown=False) from exc
     except httpx.HTTPError as exc:  # timeout / connection lost mid-flight: may be billed
         raise UpstreamError(type(exc).__name__, billed_unknown=True) from exc
-    if 400 <= resp.status_code < 500:  # provider refused the request outright: not billed
+    if resp.status_code in NOT_BILLED_STATUSES:
         raise UpstreamError(f"HTTP {resp.status_code}", billed_unknown=False)
+    if 400 <= resp.status_code < 500:  # 408/409/499/...: may have been processed, so charge
+        raise UpstreamError(f"HTTP {resp.status_code}", billed_unknown=True)
     try:
         resp.raise_for_status()
         data = resp.json()
