@@ -39,9 +39,17 @@ class CliError(Exception):
 
 
 def check_base_url(url: str) -> str:
-    parts = urlsplit(url)
+    bad = CliError(EXIT_CLIENT, "bad_url", "API URL must be http(s)://host[:port]")
+    # Only printable, non-space ASCII; no backslash (parsers disagree on it, e.g. host\@evil).
+    if len(url) > 300 or re.search(r"[^\x21-\x7e]|\\", url):
+        raise bad
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 - raises ValueError for a non-numeric or out-of-range port
+    except ValueError as exc:  # malformed IPv6 brackets, bad netloc or port
+        raise bad from exc
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise CliError(EXIT_CLIENT, "bad_url", "API URL must be http(s)://host[:port]")
+        raise bad
     if (
         parts.username
         or parts.password
@@ -106,8 +114,12 @@ def load_json_file(path: str) -> dict[str, Any]:
         body = json.loads(
             raw.decode("utf-8"), object_pairs_hook=_no_dupes, parse_constant=_no_constant
         )
+    except RecursionError as exc:
+        raise CliError(EXIT_CLIENT, "bad_input", f"{path}: JSON nested too deeply") from exc
     except (ValueError, UnicodeDecodeError) as exc:
-        raise CliError(EXIT_CLIENT, "bad_input", f"{path}: invalid JSON ({exc})") from exc
+        raise CliError(
+            EXIT_CLIENT, "bad_input", f"{_clean(path, '')}: invalid JSON ({_clean(str(exc), '')})"
+        ) from exc
     if not isinstance(body, dict):
         raise CliError(EXIT_CLIENT, "bad_input", f"{path}: top level must be a JSON object")
     return body
@@ -219,8 +231,12 @@ class Client:
                 EXIT_TRANSPORT, "unreachable", _clean(f"{type(exc).__name__}: {exc}", self.token)
             ) from exc
         try:
-            data = json.loads(bytes(buf)) if buf else None
-        except ValueError:
+            data = (
+                json.loads(bytes(buf), parse_constant=_no_constant, object_pairs_hook=_no_dupes)
+                if buf
+                else None
+            )
+        except (ValueError, RecursionError):  # also NaN/Infinity and duplicate keys
             data = None
         if 200 <= status < 300:
             if not isinstance(data, (dict, list)):
@@ -352,10 +368,15 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _emit(obj: Any, out: str | None) -> None:
-    text = json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=True)
+    try:
+        text = json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False)
+    except (RecursionError, ValueError) as exc:
+        raise CliError(
+            EXIT_TRANSPORT, "bad_response", "response too deeply nested to render"
+        ) from exc
+    print(text)  # shown first so a failed --out write never loses the result of a sent request
     if out:
         write_exclusive(out, (text + "\n").encode())
-    print(text)
 
 
 def run(
@@ -368,6 +389,19 @@ def run(
         if getattr(args, "limit", 1) < 1 or getattr(args, "offset", 0) < 0:
             raise CliError(EXIT_CLIENT, "usage", "--limit must be >=1 and --offset >=0")
         base = check_base_url(args.api)
+        if args.out:  # fail before any request: a mutation must not run and then lose its report
+            try:
+                out = Path(args.out)
+                taken = out.is_symlink() or out.exists()
+                parent_ok = out.resolve().parent.is_dir()
+            except (OSError, ValueError) as exc:
+                raise CliError(EXIT_CLIENT, "bad_output", "--out is not a usable path") from exc
+            if taken:
+                raise CliError(
+                    EXIT_CLIENT, "output_exists", f"{_clean(args.out, '')} exists; not overwriting"
+                )
+            if not parent_ok:
+                raise CliError(EXIT_CLIENT, "bad_output", "--out directory does not exist")
         method, path, mutating, params = _plan(args)
         body = load_json_file(args.file) if getattr(args, "file", None) else None
         if mutating and not args.apply:
@@ -394,6 +428,11 @@ def run(
             verdict = str(result.get("verdict")) if isinstance(result, dict) else ""
             return {"pass": EXIT_OK, "fail": EXIT_GATE_FAIL}.get(verdict, EXIT_GATE_INCONCLUSIVE)
         return EXIT_OK
+    except RecursionError:  # hostile nesting in a body being hashed/encoded
+        print(
+            json.dumps({"error": "bad_input", "message": "JSON nested too deeply"}), file=sys.stderr
+        )
+        return EXIT_CLIENT
     except CliError as exc:
         print(json.dumps({"error": exc.kind, "message": exc.message}), file=sys.stderr)
         return exc.code
