@@ -41,7 +41,7 @@ const loading = () => main.replaceChildren(h("p", { class: "state" }, "Loadingâ€
 function show(...nodes) { main.replaceChildren(...nodes.flat().filter((n) => n)); }
 function fail(e) {
   show(stateBox(e.notFound ? "empty" : "error", e.notFound ? "Not found" : "Something went wrong",
-    e.message + (cfg.fixtures ? "" : " To preview the layout with labeled sample data, open this page with ?fixtures=1.")));
+    e.message + (cfg.fixtures || e.notFound ? "" : " To preview the layout with labeled sample data, open this page with ?fixtures=1.")));
 }
 function setBanner(obj, partial = false) {
   const on = cfg.fixtures || obj?.synthetic;
@@ -201,7 +201,7 @@ async function viewTrial(id) {
     h("h2", {}, "Patch"),
     t.patch?.files?.length ? h("ul", {}, t.patch.files.map((f) => h("li", {}, `${f.path}: +${f.added} âˆ’${f.removed}`))) : h("p", {}, "No patch captured."),
     t.patch?.diff && h("pre", {}, maskSecrets(t.patch.diff)),
-    (t.artifacts ?? []).length > 0 && h("p", { class: "meta" }, `Stored artifacts (download through the API with access): ${t.artifacts.map((a) => `${a.kind} ${a.artifact_id}`).join(", ")}`));
+    (t.artifacts ?? []).length > 0 && h("p", { class: "meta" }, `Stored artifacts (download through the API with access): ${t.artifacts.map((a) => a.kind).join(", ")}`));
 }
 
 // ---------- comparisons ----------

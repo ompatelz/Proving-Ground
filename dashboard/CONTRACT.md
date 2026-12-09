@@ -29,3 +29,10 @@ Fractions are 0..1; `rate*` and `estimate` are fractions, not percents; money is
 1. `GET /v1/comparisons` (list) and `GET /v1/runs` (list) with the summary fields above.
 2. Per-trial `scorer_flaky` and a suite-level flake rate are not in the requirements; flaky views use seed consistency only.
 3. Failure-label calibration (agreement with human labels) must come from the service; the page shows labels as unchecked unless `calibrated` is true and shows no agreement figure.
+
+## Real backend additions handled (verified live)
+- `status` values `scored|running|queued|infra_failed|cancelled` plus `outcome` (precise platform status).
+- Comparison: `mde` may be `{status:"unavailable", reason, value:null}` (shown as unavailable, never as a number); `p_value` may be null (omitted);
+  `design_support{supported,reasons}` with `supported:false` shows a low-support warning; `estimate.level` is the confidence level used.
+- Run `synthetic:true` shows a harness-data banner; `suite.provenance` is shown on the run page.
+- Artifacts are listed by kind only; downloads are `GET /v1/trials/{id}/artifacts/{kind}` with a token and are not linked from the page.

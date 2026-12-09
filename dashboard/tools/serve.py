@@ -1,3 +1,4 @@
+# ruff: noqa: E501, E402
 """Local dashboard server: static files plus a read-only proxy to the API.
 
 The browser never sees the API token. Only GET /v1/... is forwarded, with the read token from
@@ -75,7 +76,10 @@ def main():
     u = urllib.parse.urlparse(args.api)
     if u.scheme not in {"http", "https"} or "@" in u.netloc or u.query or u.fragment:
         raise SystemExit("--api must be a plain http(s) origin")
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.api.rstrip("/"), os.environ.get("PG_READ_TOKEN", "")))
+    srv = ThreadingHTTPServer(
+        ("127.0.0.1", args.port),
+        make_handler(args.api.rstrip("/"), os.environ.get("PG_READ_TOKEN", "")),
+    )
     print(f"dashboard on http://127.0.0.1:{args.port}/")
     srv.serve_forever()
 

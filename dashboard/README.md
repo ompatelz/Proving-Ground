@@ -15,13 +15,26 @@ A banner says the numbers are samples. They come from `tools/make_fixtures.py` (
 data, placeholder statistics) and are not evaluation results. Regenerate with
 `python dashboard/tools/make_fixtures.py`.
 
-## Use it with the service
+## Run it against the real backend (verified on this machine, 2026-12-09)
+The browser never holds an API token: `tools/serve.py` serves the page and forwards `GET /v1/...` only, adding the read token.
+```
+docker run -d --name pg-db -e POSTGRES_USER=pg -e POSTGRES_PASSWORD=pg -e POSTGRES_DB=pg -p 127.0.0.1:55433:5432 postgres:17-alpine
+export PG_DATABASE_URL=postgresql://pg:pg@127.0.0.1:55433/pg PG_API_TOKEN=<write> PG_READ_TOKEN=<read>
+uv run proving-ground migrate
+uv run proving-ground serve --port 8110 &        # API
+uv run proving-ground worker --slots 4 &         # needs Docker; image python:3.12-slim pulled
+uv run python tests/live/seed_live.py http://127.0.0.1:8110 demo1   # synthetic harness runs via the action flow
+python dashboard/tools/serve.py --api http://127.0.0.1:8110 --port 8770   # then open http://127.0.0.1:8770/
+```
+Everything shown is the platform's synthetic harness suite with mock agents: it checks the platform and says nothing about agent ability.
+`PG_LIVE_API=http://127.0.0.1:8110 PG_API_TOKEN=... PG_READ_TOKEN=... uv run pytest tests/live` checks the endpoint fields the page reads and the action's base-reuse and fresh-candidate behaviour.
+
+## Use it with the service (other setups)
 Serve this folder from the same origin as the API (or behind a proxy that adds the token), leave
-`config.json` as is, and open `index.html`. Not yet verified against a running backend; see the
-gaps in CONTRACT.md.
+`config.json` as is, and open `index.html`. See the gaps in CONTRACT.md.
 
 ## Checks
-`node --test dashboard/tests/lib.test.mjs` (needs Node 20+). Not yet run by the repository's CI
+`node --test "dashboard/tests/*.test.mjs"` (needs Node 20+). Not yet run by the repository's CI
 workflow, which is outside this slice.
 Rendering was checked in a real browser at desktop and 390 px width (dark and light colour schemes follow the system).
 

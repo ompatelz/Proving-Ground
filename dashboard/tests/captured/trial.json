@@ -1,0 +1,114 @@
+{
+ "artifacts": [
+  {
+   "artifact_id": "agent_log",
+   "kind": "agent_log",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size_bytes": 0
+  },
+  {
+   "artifact_id": "patch",
+   "kind": "patch",
+   "sha256": "5e8a8a8f0a4f538cfd789ca8cebbbc085810355bf5c232ec924452f6ee1505da",
+   "size_bytes": 55
+  },
+  {
+   "artifact_id": "score",
+   "kind": "score",
+   "sha256": "1c00830a2cc54c72b42d6d9b5e1ae4e24683fb73422856b79cf73a553d3b5a58",
+   "size_bytes": 171
+  },
+  {
+   "artifact_id": "trace",
+   "kind": "trace",
+   "sha256": "009be2ea8446162ea6a844102512109f33fab598d6ae57717ddd1512b11cfabc",
+   "size_bytes": 53
+  }
+ ],
+ "attempts": [
+  {
+   "detail": "exit=0",
+   "n": 1,
+   "status": "finished"
+  }
+ ],
+ "cost_usd": 0.0,
+ "failure_tags": [],
+ "identity": "03b4d0e9b85743a0c4959b2ff69f998a138969302f8c1934e1345ef8ab5da7f2",
+ "outcome": "completed",
+ "patch": {
+  "diff": "--- a/solution.py\n+++ b/solution.py\n@@ -1,2 +1,2 @@\n def add(a, b):\n-    return a - b\n+    return a + b",
+  "files": [
+   {
+    "added": 1,
+    "path": "solution.py",
+    "removed": 1
+   }
+  ]
+ },
+ "provenance": {
+  "agent_id": "e15d3dc00dd9e75845bf4dd1be4042e6d8b9cb6fd37463452d123ea853208b15",
+  "attempt_no": 1,
+  "budgets": {
+   "agent_timeout_s": 120.0,
+   "per_run_usd": 1.0,
+   "per_trial_tokens": 20000.0,
+   "per_trial_usd": 0.1,
+   "score_timeout_s": 60.0
+  },
+  "code_commit": "14f67da8dc7c912f78477af4c05b44d868473d26",
+  "declared_scorer_version": "docker-unittest-runner",
+  "limits": {
+   "cpus": 1.0,
+   "memory_mb": 256,
+   "pids": 64
+  },
+  "pricing_table": "mock-synthetic-2026-12-09",
+  "scorer_image": "python:3.12-slim",
+  "scorer_outcome": "completed",
+  "scorer_runner_hash": "84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+  "seed": 0,
+  "suite": "synthetic@synthetic-v1",
+  "synthetic_or_observed": "unspecified",
+  "task_hash": "1afe9e586504ed1de2a4a899a0a5dcba3af5c866f6a802ca6c65ac31bb9f876b",
+  "task_id": "syn-add",
+  "worker_id": "worker-c059907e"
+ },
+ "resolved": true,
+ "run_id": "63642ddceba044cd8133a202a699b382",
+ "schema_version": 1,
+ "scorer": {
+  "cases": [
+   {
+    "name": "pg_task_score.T.test_f2p",
+    "outcome": "passed"
+   },
+   {
+    "name": "pg_task_score.T.test_p2p",
+    "outcome": "passed"
+   }
+  ],
+  "command": "trusted runner: python -m unittest",
+  "detail": "exit=0",
+  "image": "python:3.12-slim",
+  "version": "84cd1b063f07ae82"
+ },
+ "seed": 0,
+ "status": "scored",
+ "task_id": "syn-add",
+ "trajectory": [
+  {
+   "content": "mock agent attempt 1",
+   "cost_usd": 0,
+   "cumulative_cost_usd": 0.0,
+   "kind": "note",
+   "redactions": 0,
+   "step": 1,
+   "summary": "mock agent attempt 1",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "tool": null
+  }
+ ],
+ "trial_id": "efde59b91f60390f7f71706b52086807dda9ce6164953f3315b5cdce91c35a4d"
+}

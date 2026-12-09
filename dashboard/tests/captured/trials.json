@@ -1,0 +1,116 @@
+{
+ "run_id": "63642ddceba044cd8133a202a699b382",
+ "schema_version": 1,
+ "trials": [
+  {
+   "attempts": 1,
+   "cost_usd": 0.0,
+   "failure_tags": [],
+   "outcome": "completed",
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-add",
+   "trial_id": "efde59b91f60390f7f71706b52086807dda9ce6164953f3315b5cdce91c35a4d",
+   "wall_s": 5.905
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0,
+   "failure_tags": [],
+   "outcome": "completed",
+   "resolved": true,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-add",
+   "trial_id": "fb461fd2a6c75d80fa142122012eb563798905c91640192d580d309ad62492b8",
+   "wall_s": 7.359
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0,
+   "failure_tags": [
+    {
+     "calibrated": false,
+     "classifier_version": "platform-status-v1",
+     "source": "heuristic",
+     "tag": "tests_failed"
+    }
+   ],
+   "outcome": "completed",
+   "resolved": false,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-clamp",
+   "trial_id": "3cbfccdf210c2e6ab1d96c3bf324dbe2497d9fe915cc921e37b5da59e0a244c2",
+   "wall_s": 6.391
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0,
+   "failure_tags": [
+    {
+     "calibrated": false,
+     "classifier_version": "platform-status-v1",
+     "source": "heuristic",
+     "tag": "tests_failed"
+    }
+   ],
+   "outcome": "completed",
+   "resolved": false,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-clamp",
+   "trial_id": "d786ae3458a3c3530bf991d6d86dda3ee4b1a812c7b2e92be324cc4977fa3f5b",
+   "wall_s": 6.563
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0,
+   "failure_tags": [],
+   "outcome": "completed",
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-even",
+   "trial_id": "d01dccac6613447d5dcd1753621d611c1ec53ced0c0344ccde7d32ae00fe1f4d",
+   "wall_s": 6.452
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0,
+   "failure_tags": [],
+   "outcome": "completed",
+   "resolved": true,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-even",
+   "trial_id": "a782e64604b9bb7820a1ad12cdf2bb49881fc1382a77faf1aa9f40ebc1ce69d2",
+   "wall_s": 6.688
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0,
+   "failure_tags": [],
+   "outcome": "completed",
+   "resolved": true,
+   "seed": 0,
+   "status": "scored",
+   "task_id": "syn-reverse",
+   "trial_id": "3a187ba30337c13bd4a3dd32a96fa64b81ff438e4fbd5cbe8abad5b195292093",
+   "wall_s": 7.25
+  },
+  {
+   "attempts": 1,
+   "cost_usd": 0.0,
+   "failure_tags": [],
+   "outcome": "completed",
+   "resolved": true,
+   "seed": 1,
+   "status": "scored",
+   "task_id": "syn-reverse",
+   "trial_id": "fdeda5a313159d385adddeca2f09a710ff91ef9966e892d4a6121b8b4d754366",
+   "wall_s": 6.859
+  }
+ ]
+}
