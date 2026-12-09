@@ -78,6 +78,10 @@ def _cost(cfg: ProxyConfig, tin: int, tout: int) -> int:
     return math.ceil(tin * cfg.price_in + tout * cfg.price_out)
 
 
+class UpstreamError(Exception):
+    """The provider failed or sent an unusable response (HTTP 502 to the agent)."""
+
+
 def _upstream(
     cfg: ProxyConfig, model: str, messages: list[dict[str, str]], max_tokens: int
 ) -> tuple[str, int, int]:
@@ -91,19 +95,25 @@ def _upstream(
         tin = entry.get("prompt_tokens", len(json.dumps(messages)) // 4 + 1)
         tout = min(entry.get("completion_tokens", len(text) // 4 + 1), max_tokens)
         return text, tin, tout
-    with httpx.Client(transport=cfg.transport, timeout=60) as client:
-        resp = client.post(
-            cfg.base_url.rstrip("/") + "/chat/completions",
-            headers={"Authorization": f"Bearer {cfg.api_key}"},
-            json={"model": model, "messages": messages, "max_tokens": max_tokens},
-        )
-    resp.raise_for_status()
-    data = resp.json()
-    return (
-        data["choices"][0]["message"]["content"],
-        int(data["usage"]["prompt_tokens"]),
-        int(data["usage"]["completion_tokens"]),
-    )
+    try:
+        with httpx.Client(transport=cfg.transport, timeout=60) as client:
+            resp = client.post(
+                cfg.base_url.rstrip("/") + "/chat/completions",
+                headers={"Authorization": f"Bearer {cfg.api_key}"},
+                json={"model": model, "messages": messages, "max_tokens": max_tokens},
+            )
+        resp.raise_for_status()
+        data = resp.json()
+        choices, usage = data["choices"], data["usage"]
+        text = choices[0]["message"]["content"]
+        tin, tout = usage["prompt_tokens"], usage["completion_tokens"]
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise UpstreamError(type(exc).__name__) from exc
+    if not (
+        isinstance(text, str) and type(tin) is int and type(tout) is int and tin >= 0 and tout >= 0
+    ):
+        raise UpstreamError("malformed provider response")
+    return text, tin, tout
 
 
 def create_proxy_app(pool: ConnectionPool[Conn], cfg: ProxyConfig) -> FastAPI:
@@ -117,7 +127,11 @@ def create_proxy_app(pool: ConnectionPool[Conn], cfg: ProxyConfig) -> FastAPI:
     async def chat(
         request: Request, authorization: str | None = Header(default=None)
     ) -> JSONResponse:
-        if int(request.headers.get("content-length", "0")) > MAX_BODY:
+        try:
+            declared = int(request.headers.get("content-length", "0"))
+        except ValueError:
+            raise HTTPException(400, "malformed content-length") from None
+        if declared > MAX_BODY:
             raise HTTPException(413, "request too large")
         raw = await request.body()
         if len(raw) > MAX_BODY:
@@ -128,7 +142,7 @@ def create_proxy_app(pool: ConnectionPool[Conn], cfg: ProxyConfig) -> FastAPI:
         token = (authorization or "").removeprefix("Bearer ").strip()
         with pool.connection() as conn:
             cred = budget.authenticate(conn, token) if token else None
-        if cred is None:
+        if cred is None:  # cheap early refusal; reserve() re-verifies atomically
             raise HTTPException(401, "invalid, expired or revoked trial credential")
         try:
             body = json.loads(raw)
@@ -159,12 +173,12 @@ def create_proxy_app(pool: ConnectionPool[Conn], cfg: ProxyConfig) -> FastAPI:
         messages = [{"role": m["role"], "content": m["content"]} for m in messages]
         est_in = len(
             json.dumps(messages).encode()
-        )  # bytes upper-bound tokens: reservation is never under-sized
+        )  # bytes bound tokens: a reservation is never undersized
         request_hash = cassette_key(model, messages)
         with pool.connection() as conn:
             reservation = budget.reserve(
                 conn,
-                cred,
+                token,
                 _cost(cfg, est_in, max_tokens),
                 est_in + max_tokens,
                 model,
@@ -172,22 +186,31 @@ def create_proxy_app(pool: ConnectionPool[Conn], cfg: ProxyConfig) -> FastAPI:
                 cfg.global_cap_micro,
             )
         if isinstance(reservation, budget.Denied):
+            if reservation.reason == "credential":
+                raise HTTPException(401, "invalid, expired or revoked trial credential")
             return JSONResponse(
                 {"error": {"type": "budget_exceeded", "reason": reservation.reason}},
                 status_code=402,
             )
+        settled = False
         try:
             text, tin, tout = _upstream(cfg, model, messages, max_tokens)
-        except LookupError as exc:
             with pool.connection() as conn:
-                budget.release(conn, reservation, str(exc))
+                budget.settle(conn, reservation, _cost(cfg, tin, tout), tin, tout)
+            settled = True
+        except LookupError:
             return JSONResponse({"error": {"type": "cassette_miss"}}, status_code=404)
-        except (httpx.HTTPError, KeyError, ValueError) as exc:
-            with pool.connection() as conn:
-                budget.release(conn, reservation, f"upstream {type(exc).__name__}")
+        except UpstreamError:
             return JSONResponse({"error": {"type": "upstream_error"}}, status_code=502)
-        with pool.connection() as conn:
-            budget.settle(conn, reservation, _cost(cfg, tin, tout), tin, tout)
+        except Exception:  # noqa: BLE001 - whatever failed, the reservation is released in finally
+            return JSONResponse({"error": {"type": "proxy_error"}}, status_code=500)
+        finally:
+            if not settled:
+                try:
+                    with pool.connection() as conn:
+                        budget.release(conn, reservation, "unsettled call released")
+                except Exception:  # noqa: BLE001 - if even this fails, close_attempt charges it in full
+                    pass
         return JSONResponse(
             {
                 "id": reservation.call_id,

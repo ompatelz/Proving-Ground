@@ -419,3 +419,48 @@ def test_comparison_refuses_mismatched_suites_and_budgets(api, pool):
     assert mk(a["run_id"], b["run_id"]).status_code == 422  # different suite versions
     r = mk(a["run_id"], c["run_id"])
     assert r.status_code == 422 and "not comparable" in r.json()["detail"]  # different budgets
+
+
+def test_concurrent_identical_requests_are_idempotent_not_500(api):
+    import threading
+
+    api2 = api  # one shared client; the server handles the requests concurrently
+    _suite(api)
+    agent = _agent(api)
+    codes, ids = [], []
+
+    def go():
+        r = _run(api2, agent, "race-1")
+        codes.append(r.status_code)
+        ids.append(r.json().get("run_id"))
+
+    threads = [threading.Thread(target=go) for _ in range(12)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert set(codes) <= {200, 201} and codes.count(201) == 1 and len(set(ids)) == 1
+    # same race for suite import and agent registration
+    body = syn.import_body(version="race")
+    out = []
+    threads = [
+        threading.Thread(
+            target=lambda: out.append(api.post("/v1/suites/import", json=body).status_code)
+        )
+        for _ in range(8)
+    ]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert set(out) <= {200, 201} and out.count(201) == 1
+
+
+def test_artifact_kind_is_validated_and_infra_detail_is_redacted(api, pool):
+    _suite(api)
+    run = _run(api, _agent(api), "art-1", task_ids=["t00"]).json()
+    trial = api.get(f"/v1/runs/{run['run_id']}/trials").json()["trials"][0]["trial_id"]
+    assert api.get(f"/v1/trials/{trial}/artifacts/..%2Fsecret").status_code in (404, 422)
+    assert api.get(f'/v1/trials/{trial}/artifacts/Bad"Name').status_code == 404
+    from proving_ground.sandbox import redact
+
+    text = redact(
+        "OperationalError: postgresql://pg:hunter2@db:5432/pg Bearer abcdefghijklmnop sk-abcdefghijklmnop"
+    )
+    assert "hunter2" not in text and "abcdefghijklmnop" not in text

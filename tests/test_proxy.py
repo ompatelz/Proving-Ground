@@ -1,6 +1,7 @@
 """Budget proxy against real PostgreSQL: caps hold under concurrency, keys stay in the proxy."""
 
 import threading
+import time
 
 import httpx
 import pytest
@@ -131,14 +132,171 @@ def test_credentials_expire_revoke_and_reject(pool):
 
 
 def test_unsettled_reservation_is_charged_in_full_at_close(pool):
-    claim, _ = _running_trial(pool)
+    claim, token = _running_trial(pool)
     with pool.connection() as c:
-        cred = {"trial_id": claim["trial_id"], "run_id": claim["run_id"], "attempt_no": 1}
-        assert isinstance(budget.reserve(c, cred, 400, 100, "m", "h"), budget.Reservation)
-    with pool.connection() as c:
+        assert isinstance(budget.reserve(c, token, 400, 100, "m", "h"), budget.Reservation)
+    with pool.connection() as c:  # simulates a proxy that died between reserve and settle
         ledger = budget.close_attempt(c, claim["trial_id"], 1)
     assert ledger["cost"] == 400
     assert _ledger(pool, claim["trial_id"])["reserved_micro"] == 0
+
+
+def test_stale_credential_cannot_reserve_after_close(pool):
+    claim, token = _running_trial(pool)
+    with pool.connection() as c:
+        assert budget.authenticate(c, token)  # the proxy's cheap pre-check passed...
+    with pool.connection() as c:
+        budget.close_attempt(
+            c, claim["trial_id"], claim["attempt_no"]
+        )  # ...then the attempt closed
+    with pool.connection() as c:
+        denied = budget.reserve(c, token, 400, 100, "m", "h")
+    assert denied == budget.Denied("credential")
+    led = _ledger(pool, claim["trial_id"])
+    assert led["reserved_micro"] == 0 and led["spent_micro"] == 0
+    with pool.connection() as c:
+        assert (
+            c.execute("SELECT count(*) n FROM proxy_calls WHERE status='reserved'").fetchone()["n"]
+            == 0
+        )
+
+
+def test_close_racing_reserve_never_strands_a_reservation(pool):
+    claim, token = _running_trial(pool, budgets={"per_trial_usd": 5, "per_run_usd": 5})
+    barrier, results = threading.Barrier(25), []
+
+    def reserver():
+        barrier.wait()
+        with pool.connection() as c:
+            results.append(budget.reserve(c, token, 100, 10, "m", "h"))
+
+    def closer():
+        barrier.wait()
+        time.sleep(0.01)
+        with pool.connection() as c:
+            budget.close_attempt(c, claim["trial_id"], claim["attempt_no"])
+
+    threads = [threading.Thread(target=reserver) for _ in range(24)] + [
+        threading.Thread(target=closer)
+    ]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    led = _ledger(pool, claim["trial_id"])
+    granted = [r for r in results if isinstance(r, budget.Reservation)]
+    assert led["reserved_micro"] == 0  # nothing left reserved whichever side won each race
+    assert led["spent_micro"] == 100 * len(granted)  # every granted reservation was charged in full
+    with pool.connection() as c:
+        assert (
+            c.execute("SELECT count(*) n FROM proxy_calls WHERE status='reserved'").fetchone()["n"]
+            == 0
+        )
+        assert c.execute("SELECT reserved_micro n FROM runs").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}},
+        {"choices": [{"message": {"content": "x"}}], "usage": None},
+        {
+            "choices": [{"message": {"content": None}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        },
+        {
+            "choices": [{"message": {"content": "x"}}],
+            "usage": {"prompt_tokens": "9", "completion_tokens": 1},
+        },
+        {"choices": "oops", "usage": {}},
+        [1, 2, 3],
+    ],
+)
+def test_malformed_provider_response_releases_the_reservation(pool, payload):
+    claim, token = _running_trial(pool)
+    cfg = ProxyConfig(
+        provider="openai_compatible",
+        base_url="http://u.test/v1",
+        api_key="k" * 12,
+        global_cap_micro=10**9,
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=payload)),
+    )
+    with run_server(create_proxy_app(pool, cfg)) as url:
+        r = _post(url, token)
+    assert r.status_code == 502 and r.json()["error"]["type"] == "upstream_error"
+    led = _ledger(pool, claim["trial_id"])
+    assert (led["reserved_micro"], led["spent_micro"]) == (0, 0)
+    with pool.connection() as c:
+        assert [x["status"] for x in c.execute("SELECT status FROM proxy_calls")] == ["released"]
+        assert c.execute("SELECT reserved_micro n FROM runs").fetchone()["n"] == 0
+
+
+def test_provider_json_not_parseable_and_proxy_bugs_also_release(pool, monkeypatch):
+    claim, token = _running_trial(pool)
+    cfg = ProxyConfig(
+        provider="openai_compatible",
+        base_url="http://u.test/v1",
+        api_key="k" * 12,
+        global_cap_micro=10**9,
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b"<html>not json")),
+    )
+    with run_server(create_proxy_app(pool, cfg)) as url:
+        assert _post(url, token).status_code == 502
+        monkeypatch.setattr(
+            budget, "settle", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down"))
+        )
+        cfg.transport = httpx.MockTransport(
+            lambda r: httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": "x"}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                },
+            )
+        )
+        assert (
+            _post(url, token).status_code == 500
+        )  # unexpected failure: still no leaked reservation
+    assert _ledger(pool, claim["trial_id"])["reserved_micro"] == 0
+
+
+def test_actual_overspend_is_recorded_not_clamped(pool):
+    claim, token = _running_trial(pool)
+    big = {
+        "choices": [{"message": {"content": "x"}}],
+        "usage": {"prompt_tokens": 100_000, "completion_tokens": 5},
+    }
+    cfg = ProxyConfig(
+        provider="openai_compatible",
+        base_url="http://u.test/v1",
+        api_key="k" * 12,
+        global_cap_micro=10**9,
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=big)),
+    )
+    with run_server(create_proxy_app(pool, cfg)) as url:
+        assert _post(url, token).status_code == 200
+    led = _ledger(pool, claim["trial_id"])
+    assert led["spent_micro"] == 100_000 * 3 + 5 * 15  # what the provider really billed
+    assert led["overspend_micro"] > 0 and led["reserved_micro"] == 0
+    with pool.connection() as c:
+        row = c.execute(
+            "SELECT overspend_micro, actual_micro, reserved_micro FROM proxy_calls"
+        ).fetchone()
+    assert row["overspend_micro"] == row["actual_micro"] - row["reserved_micro"] > 0
+
+
+def test_malformed_content_length_is_a_client_error_not_a_crash(pool):
+    import socket
+    from urllib.parse import urlparse
+
+    claim, token = _running_trial(pool)
+    with run_server(create_proxy_app(pool, ProxyConfig(cassette=CASSETTE))) as url:
+        host = urlparse(url)
+        with socket.create_connection((host.hostname, host.port), timeout=5) as sock:
+            sock.sendall(
+                b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: abc\r\nConnection: close\r\n\r\n"
+            )
+            reply = sock.recv(200)
+        assert _post(url, token).status_code == 200  # the server is still healthy
+    assert reply.startswith(b"HTTP/1.1 400")
 
 
 def test_bad_requests_and_cassette_miss_do_not_spend(pool):

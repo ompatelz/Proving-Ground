@@ -17,6 +17,7 @@ MAX_TASKS = 500
 MAX_TRIALS = 5000
 # Server-side ceilings: a client may lower a limit but never exceed these.
 LIMIT_CEILINGS = {"memory_mb": 1024, "cpus": 2.0, "pids": 256}
+LIMIT_FLOORS = {"memory_mb": 64, "cpus": 0.1, "pids": 8}  # below this Docker/python cannot start
 DEFAULT_LIMITS = {"memory_mb": 256, "cpus": 1.0, "pids": 64}
 
 
@@ -308,12 +309,15 @@ def create_run(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
     if set(limits) != set(DEFAULT_LIMITS):
         raise RegistryError("limits accepts memory_mb, cpus, pids")
     for key, ceiling in LIMIT_CEILINGS.items():
+        floor = LIMIT_FLOORS[key]
         if (
             not isinstance(limits[key], int | float)
             or isinstance(limits[key], bool)
-            or not 0 < limits[key] <= ceiling
+            or not floor <= limits[key] <= ceiling
         ):
-            raise RegistryError(f"limits.{key} must be in (0, {ceiling}]")
+            raise RegistryError(f"limits.{key} must be in [{floor}, {ceiling}]")
+    if limits["memory_mb"] != int(limits["memory_mb"]) or limits["pids"] != int(limits["pids"]):
+        raise RegistryError("limits.memory_mb and limits.pids must be whole numbers")
     budgets = {k: _number(raw_budgets, k, *d) for k, d in BUDGET_KEYS.items()}
     max_attempts = _int(body, "max_attempts", 3, 1, 10)
     concurrency = _int(body, "concurrency", 2, 1, 64)

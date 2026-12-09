@@ -129,3 +129,39 @@ def test_cancel_queued_and_running(pool):
     with pool.connection() as c:
         counts = c.execute("SELECT status, count(*) n FROM trials GROUP BY status").fetchall()
     assert counts == [{"status": "cancelled", "n": 2}]
+
+
+def test_expired_lease_cannot_be_revived_by_heartbeat(pool):
+    import time
+
+    with pool.connection() as c:
+        make_run(c, task_ids=["syn-add"])
+    claim = _claim(pool, lease=1)
+    with pool.connection() as c:
+        assert leases.heartbeat(c, claim["trial_id"], claim["token"], 1) == "ok"
+    time.sleep(1.5)  # lease lapsed but nobody has reaped yet
+    with pool.connection() as c:
+        assert leases.heartbeat(c, claim["trial_id"], claim["token"], 30) == "fenced"
+        assert leases.reap(c) == 1
+
+
+def test_reaping_a_dead_workers_attempt_closes_its_budget(pool):
+    import time
+
+    from proving_ground import budget
+
+    with pool.connection() as c:
+        make_run(c, task_ids=["syn-add"])
+    claim = _claim(pool, lease=1)
+    with pool.connection() as c:
+        token = budget.issue_credential(c, claim["trial_id"], 1, 600)
+        assert isinstance(budget.reserve(c, token, 700, 50, "m", "h"), budget.Reservation)
+    time.sleep(1.5)  # the worker and its proxy call died; only the lease timer remains
+    with pool.connection() as c:
+        assert leases.reap(c) == 1
+        led = c.execute("SELECT * FROM trial_budgets").fetchone()
+        run = c.execute("SELECT reserved_micro, spent_micro FROM runs").fetchone()
+        status = c.execute("SELECT status FROM proxy_calls").fetchone()["status"]
+        assert budget.authenticate(c, token) is None  # credential revoked with the attempt
+    assert (led["reserved_micro"], led["spent_micro"]) == (0, 700)  # conservative, not forgiven
+    assert (run["reserved_micro"], run["spent_micro"]) == (0, 700) and status == "charged_unsettled"

@@ -4,10 +4,12 @@ task code, fetches URLs or reads host paths -- it only validates and records."""
 import hmac
 import json
 import os
+import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
+import psycopg
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from psycopg_pool import ConnectionPool
@@ -22,6 +24,15 @@ def _plain(value: Any) -> dict[str, Any]:
     """Round-trip through JSON so datetimes/Decimals become plain JSON types."""
     out: dict[str, Any] = json.loads(json.dumps(value, default=str))
     return out
+
+
+def _once_more(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Concurrent identical requests race on a unique key; the loser re-runs and then sees the
+    winner's committed row (idempotent 200, or a clean 409) instead of a 500."""
+    try:
+        return fn()
+    except psycopg.errors.UniqueViolation:
+        return fn()
 
 
 def create_app(
@@ -72,8 +83,11 @@ def create_app(
 
     @app.post("/v1/suites/import", dependencies=[Depends(writer)])
     def import_suite(response: Response, body: dict[str, Any] = JSONBody) -> dict[str, Any]:
-        with pool.connection() as conn:
-            out = registry.import_suite(conn, body)
+        def work() -> dict[str, Any]:
+            with pool.connection() as conn:
+                return registry.import_suite(conn, body)
+
+        out = _once_more(work)
         response.status_code = 201 if out["created"] else 200
         return out
 
@@ -84,8 +98,11 @@ def create_app(
 
     @app.post("/v1/agents", dependencies=[Depends(writer)])
     def register_agent(response: Response, body: dict[str, Any] = JSONBody) -> dict[str, Any]:
-        with pool.connection() as conn:
-            out = registry.register_agent(conn, body)
+        def work() -> dict[str, Any]:
+            with pool.connection() as conn:
+                return registry.register_agent(conn, body)
+
+        out = _once_more(work)
         response.status_code = 201 if out["created"] else 200
         return out
 
@@ -96,8 +113,11 @@ def create_app(
 
     @app.post("/v1/runs", dependencies=[Depends(writer)])
     def create_run(response: Response, body: dict[str, Any] = JSONBody) -> dict[str, Any]:
-        with pool.connection() as conn:
-            out = registry.create_run(conn, body)
+        def work() -> dict[str, Any]:
+            with pool.connection() as conn:
+                return registry.create_run(conn, body)
+
+        out = _once_more(work)
         response.status_code = 201 if out["created"] else 200
         return out
 
@@ -143,15 +163,21 @@ def create_app(
 
     @app.post("/v1/policies", dependencies=[Depends(writer)])
     def register_policy(response: Response, body: dict[str, Any] = JSONBody) -> dict[str, Any]:
-        with pool.connection() as conn:
-            out = comparisons.register_policy(conn, body)
+        def work() -> dict[str, Any]:
+            with pool.connection() as conn:
+                return comparisons.register_policy(conn, body)
+
+        out = _once_more(work)
         response.status_code = 201 if out["created"] else 200
         return out
 
     @app.post("/v1/comparisons", dependencies=[Depends(writer)])
     def create_comparison(response: Response, body: dict[str, Any] = JSONBody) -> dict[str, Any]:
-        with pool.connection() as conn:
-            out = comparisons.create_comparison(conn, body)
+        def work() -> dict[str, Any]:
+            with pool.connection() as conn:
+                return comparisons.create_comparison(conn, body)
+
+        out = _once_more(work)
         response.status_code = 201 if out.pop("created") else 200
         return _plain(out)
 
@@ -177,6 +203,8 @@ def create_app(
 
     @app.get("/v1/trials/{trial_id}/artifacts/{kind}", dependencies=[Depends(reader)])
     def artifact(trial_id: str, kind: str) -> Response:
+        if not re.fullmatch(r"[a-z_]{1,32}", kind):
+            raise KeyError("artifact")
         with pool.connection() as conn:
             row = conn.execute(
                 "SELECT content, sha256 FROM artifacts WHERE trial_id=%s AND kind=%s"

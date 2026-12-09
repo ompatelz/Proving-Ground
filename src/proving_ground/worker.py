@@ -8,6 +8,7 @@ worker shutdowns are infrastructure attempts that are retried and never counted 
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -72,7 +73,15 @@ class Worker:
 
     def _loop(self) -> None:
         while not self.shutdown.is_set():
-            if not self.run_once():
+            try:
+                busy = self.run_once()
+            except (
+                psycopg.Error,
+                OSError,
+            ) as exc:  # DB blip, deadlock victim, engine hiccup: retry
+                print(f"worker loop error: {type(exc).__name__}", file=sys.stderr, flush=True)
+                busy = False
+            if not busy:
                 self.shutdown.wait(self.poll_s)
 
     def run_once(self) -> bool:
@@ -113,6 +122,7 @@ class Worker:
 
     # -- one attempt ---------------------------------------------------------------------------
     def _infra(self, claim: dict[str, Any], detail: str) -> None:
+        detail = sandbox.redact(detail)[:300]  # exception text may carry DSNs, tokens or paths
         try:
             with self.pool.connection() as conn:
                 budget.close_attempt(conn, claim["trial_id"], claim["attempt_no"])
@@ -320,6 +330,7 @@ class Worker:
             "declared_scorer_version": claim["spec"]["scorer_version"],
             "scorer_runner_hash": RUNNER_HASH,
             "scorer_outcome": score,
+            "overspend_micro": (ledger or {}).get("overspend", 0),
             "code_commit": self._commit,
             "pricing_table": os.environ.get("PG_PRICING_TABLE", "mock-synthetic-2026-12-09"),
             "limits": claim["spec"]["limits"],

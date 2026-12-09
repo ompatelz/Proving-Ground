@@ -30,3 +30,26 @@ jobs:
       - run: uv run pytest -q -m docker
         env:
           PG_DOCKER_TESTS: '1'
+  platform-runtime:
+    # Real PostgreSQL + Docker: queue/lease, proxy concurrency, worker kill recovery, API, full e2e.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: pg
+          POSTGRES_PASSWORD: pg
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U pg" --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.9.18'
+      - run: uv sync --locked --python 3.12
+      - run: docker pull python:3.12-slim
+      - run: docker build -t proving-ground:dev .
+      - run: uv run pytest -q tests/test_queue.py tests/test_proxy.py tests/test_api.py tests/test_worker.py tests/test_recovery.py tests/test_e2e.py
+        env:
+          PG_TEST_DATABASE_URL: postgresql://pg:pg@localhost:5432/postgres

@@ -57,14 +57,27 @@ def authenticate(conn: Conn, token: str) -> dict[str, Any] | None:
 
 def reserve(
     conn: Conn,
-    cred: dict[str, Any],
+    token: str,
     micro: int,
     tokens: int,
     model: str,
     request_hash: str,
     global_cap_micro: int | None = None,
 ) -> Reservation | Denied:
-    """Atomically reserve; the denial is itself logged (and flagged) so the worker can classify."""
+    """Atomically reserve; the denial is itself logged (and flagged) so the worker can classify.
+
+    The credential is re-verified *inside this transaction under a row lock* (FOR SHARE), so it
+    cannot be revoked between the proxy's authentication and the reservation: ``close_attempt``
+    updates the same row first and therefore either waits for this reservation (and charges it)
+    or runs first (and this call is refused). No reservation can outlive a closed attempt."""
+    cred = conn.execute(
+        "SELECT c.trial_id, c.attempt_no, t.run_id FROM credentials c JOIN trials t USING (trial_id)"
+        " WHERE c.token_hash=%s AND NOT c.revoked AND c.expires_at > now() AND t.status='running'"
+        " AND t.attempt_count=c.attempt_no FOR SHARE OF c",
+        (hash_token(token),),
+    ).fetchone()
+    if cred is None:
+        return Denied("credential")
     if global_cap_micro is not None:
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (GLOBAL_LOCK,))
         total = conn.execute(
@@ -72,7 +85,7 @@ def reserve(
         ).fetchone()
         if total and total["t"] + micro > global_cap_micro:
             return _deny(conn, cred, "global_cap", model, request_hash)
-    # Lock order is always trial -> run, so concurrent reservations cannot deadlock.
+    # Lock order is credential -> trial -> run, the same as close_attempt, so no deadlock.
     ok = conn.execute(
         "UPDATE trial_budgets SET reserved_micro=reserved_micro+%s, reserved_tokens=reserved_tokens+%s"
         " WHERE trial_id=%s AND spent_micro+reserved_micro+%s <= cost_cap_micro"
@@ -87,7 +100,7 @@ def reserve(
         (micro, cred["run_id"], micro),
     ).fetchone()
     if not ok:
-        conn.rollback()  # undo the trial-level reservation made above
+        conn.rollback()  # undo the trial-level reservation made above (and the credential lock)
         return _deny(conn, cred, "run_cap", model, request_hash)
     row = conn.execute(
         "INSERT INTO proxy_calls (trial_id, attempt_no, status, reserved_micro, reserved_tokens, model,"
@@ -122,22 +135,34 @@ def settle(conn: Conn, res: Reservation, actual_micro: int, tin: int, tout: int)
     ).fetchone()
     if call is None:
         return  # already charged by attempt close; nothing to do
-    actual = min(actual_micro, call["reserved_micro"])
-    used = min(tin + tout, call["reserved_tokens"])
+    actual = actual_micro
+    over = max(
+        0, actual_micro - call["reserved_micro"]
+    )  # estimate was too low: record, do not hide
+    used = tin + tout
     conn.execute(
         "UPDATE trial_budgets SET reserved_micro=reserved_micro-%s, reserved_tokens=reserved_tokens-%s,"
         " spent_micro=spent_micro+%s, used_tokens=used_tokens+%s, tokens_in=tokens_in+%s,"
-        " tokens_out=tokens_out+%s WHERE trial_id=%s",
-        (call["reserved_micro"], call["reserved_tokens"], actual, used, tin, tout, res.trial_id),
+        " tokens_out=tokens_out+%s, overspend_micro=overspend_micro+%s WHERE trial_id=%s",
+        (
+            call["reserved_micro"],
+            call["reserved_tokens"],
+            actual,
+            used,
+            tin,
+            tout,
+            over,
+            res.trial_id,
+        ),
     )
     conn.execute(
         "UPDATE runs SET reserved_micro=reserved_micro-%s, spent_micro=spent_micro+%s WHERE run_id=%s",
         (call["reserved_micro"], actual, res.run_id),
     )
     conn.execute(
-        "UPDATE proxy_calls SET status='settled', actual_micro=%s, tokens_in=%s, tokens_out=%s"
-        " WHERE call_id=%s",
-        (actual, tin, tout, res.call_id),
+        "UPDATE proxy_calls SET status='settled', actual_micro=%s, tokens_in=%s, tokens_out=%s,"
+        " overspend_micro=%s WHERE call_id=%s",
+        (actual, tin, tout, over, res.call_id),
     )
 
 
@@ -202,7 +227,8 @@ def close_attempt(conn: Conn, trial_id: str, attempt_no: int) -> dict[str, int]:
             (call["call_id"],),
         )
     ledger = conn.execute(
-        "SELECT spent_micro AS cost, tokens_in, tokens_out, denied_calls AS denied FROM trial_budgets"
+        "SELECT spent_micro AS cost, tokens_in, tokens_out, denied_calls AS denied,"
+        " overspend_micro AS overspend FROM trial_budgets"
         " WHERE trial_id=%s",
         (trial_id,),
     ).fetchone()

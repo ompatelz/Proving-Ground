@@ -87,7 +87,7 @@ def emit(conn: Conn, run_id: str, trial_id: str | None, kind: str, **payload: ob
 
 
 def deployment_id(conn: Conn) -> str:
-    """Short id of this database cluster+name; labels sandboxes so platforms never touch each other's."""
+    """Short id of this database (cluster+name); sandboxes carry it so platforms never mix."""
     row = conn.execute(
         "SELECT system_identifier::text AS sid, current_database() AS db FROM pg_control_system()"
     ).fetchone()
