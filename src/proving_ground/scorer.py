@@ -28,7 +28,9 @@ class CaseResult:
 
 @dataclass(frozen=True)
 class Score:
-    outcome: Literal["completed", "infra_error", "scorer_timeout", "invalid_submission"]
+    outcome: Literal[
+        "completed", "infra_error", "scorer_timeout", "invalid_submission", "scorer_error"
+    ]
     resolved: bool | None
     detail: str
     cases: tuple[CaseResult, ...] = ()
@@ -188,7 +190,7 @@ class DockerScorer:
                 # A timed-out Docker client does not necessarily stop its container.
                 try:
                     subprocess.run(
-                        ["docker", "rm", "-f", name],
+                        ["docker", "rm", "-fv", name],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         timeout=10,

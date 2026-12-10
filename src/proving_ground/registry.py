@@ -7,7 +7,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from proving_ground.contracts import fingerprint, trial_id
+from proving_ground.contracts import fingerprint
 from proving_ground.db import Conn, emit
 from proving_ground.manifests import dump_task, loads_task
 
@@ -356,11 +356,6 @@ def create_run(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         (suite_ref["suite_id"], suite_ref["version"]),
     ).fetchone()
     if suite is None:
-        if conn.execute(
-            "SELECT 1 FROM bound_suites WHERE suite_id=%s AND version=%s",
-            (suite_ref["suite_id"], suite_ref["version"]),
-        ).fetchone():
-            raise NotImplementedError("bound-suite task execution is not implemented")
         raise RegistryError("unknown suite version")
     if suite_ref.get("hash") not in (None, suite["suite_hash"]):
         raise RegistryError("suite.hash does not match the registered suite")
@@ -381,6 +376,7 @@ def create_run(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
     if len(rows) * len(seeds) > MAX_TRIALS:
         raise RegistryError(f"run would exceed {MAX_TRIALS} trials")
     agent_id = _resolve_agent(conn, body["agent"])
+    _require_verified_controls(conn, suite_ref["suite_id"], suite_ref["version"], agent_id)
     definition = {
         "agent": agent_id,
         "suite": suite["suite_hash"],
@@ -437,9 +433,9 @@ def create_run(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         ),
     )
     for row in rows:
-        task = loads_task(row["manifest"])
         for seed in seeds:
-            identity = trial_id(task, agent_id, seed)
+            # Same formula as contracts.trial_id; task_hash is the task digest or a bound plan hash.
+            identity = fingerprint({"task": row["task_hash"], "agent": agent_id, "seed": seed})
             pid = fingerprint({"run": run_id, "identity": identity})
             conn.execute(
                 "INSERT INTO trials (trial_id, identity, run_id, task_id, task_hash, seed)"
@@ -585,3 +581,21 @@ def _controls_state(conn: Conn, suite_id: str, version: str) -> dict[str, Any]:
     from proving_ground.binding import controls_state  # binding imports this module
 
     return controls_state(conn, suite_id, version)
+
+
+def _require_verified_controls(conn: Conn, suite_id: str, version: str, agent_id: str) -> None:
+    """Bound suites only accept real agents once real gold/empty control runs have passed."""
+    from proving_ground.binding import controls_state
+
+    if not conn.execute(
+        "SELECT 1 FROM bound_suites WHERE suite_id=%s AND version=%s", (suite_id, version)
+    ).fetchone():
+        return
+    adapter = conn.execute("SELECT adapter FROM agents WHERE agent_id=%s", (agent_id,)).fetchone()
+    if adapter and adapter["adapter"].startswith("control_"):
+        return
+    if not controls_state(conn, suite_id, version)["controls_verified"]:
+        raise Conflict(
+            f"{suite_id}@{version} has no verified gold/empty controls; run POST "
+            f"/v1/suites/{suite_id}/controls/run then POST /v1/suites/controls"
+        )

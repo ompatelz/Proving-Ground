@@ -4,6 +4,8 @@ import difflib
 import json
 from typing import Any
 
+from proving_ground import bound_exec
+from proving_ground.binding import parse_manifest
 from proving_ground.db import Conn
 from proving_ground.manifests import loads_task
 from proving_ground.registry import run_view
@@ -130,10 +132,18 @@ def trial_detail(conn: Conn, trial_id: str) -> dict[str, Any]:
         "SELECT manifest FROM suite_tasks WHERE suite_id=%s AND version=%s AND task_id=%s",
         (t["suite_id"], t["suite_version"], t["task_id"]),
     ).fetchone()
-    original = dict(loads_task(manifest["manifest"]).files) if manifest else {}
-    patch = {"files": [], "diff": ""}
+    bound = parse_manifest(manifest["manifest"]) if manifest else None
+    original = dict(loads_task(manifest["manifest"]).files) if manifest and bound is None else {}
+    patch: dict[str, Any] = {"files": [], "diff": ""}
     if "patch" in arts and arts["patch"]["content"] is not None:  # NULL = quota-dropped/pruned
-        patch = _diff(original, json.loads(bytes(arts["patch"]["content"])))
+        reps = json.loads(bytes(arts["patch"]["content"]))
+        if bound is None:
+            patch = _diff(original, reps)
+        else:  # the original repo files are not retained, so no honest diff can be shown
+            patch = {
+                "files": [{"path": p, "added": 0, "removed": 0} for p, _ in reps],
+                "diff": "(full-file replacements; original repository files are not retained)",
+            }
     calls = conn.execute(
         "SELECT actual_micro, tokens_in, tokens_out FROM proxy_calls WHERE trial_id=%s AND"
         " status IN ('settled','charged_unsettled') ORDER BY created_at",
@@ -215,9 +225,27 @@ def _result_records(conn: Conn, run_id: str) -> list[dict[str, Any]]:
     ).fetchall()
 
 
-def _analysis_rows(rows: list[dict[str, Any]], budgets: dict[str, Any]) -> list[dict[str, Any]]:
-    # Unscored trials share the run's scorer environment for pairing.
-    environment = next(
+def _bound_envs(conn: Conn, run_id: str) -> dict[str, str]:
+    """task_id -> scorer environment a bound task would be scored in (its own task image)."""
+    out = {}
+    for r in conn.execute(
+        "SELECT st.task_id, st.manifest FROM suite_tasks st JOIN runs r"
+        " ON r.suite_id=st.suite_id AND r.suite_version=st.version WHERE r.run_id=%s",
+        (run_id,),
+    ).fetchall():
+        plan = parse_manifest(r["manifest"])
+        if plan is not None:
+            out[r["task_id"]] = f"{plan['image']}|{bound_exec.RUNNER_HASH}"
+    return out
+
+
+def _analysis_rows(
+    rows: list[dict[str, Any]], budgets: dict[str, Any], bound_env: dict[str, str]
+) -> list[dict[str, Any]]:
+    # Every row carries the scorer environment that scored it, never a neighbour's, so a
+    # mismatched scorer cannot be laundered. Unscored bound tasks use their own task image;
+    # unscored synthetic trials share the run's single scorer environment.
+    synthetic_env = next(
         (
             f"{p['scorer_image']}|{p['scorer_runner_hash']}"
             for p in (r["provenance"] for r in rows)
@@ -225,6 +253,13 @@ def _analysis_rows(rows: list[dict[str, Any]], budgets: dict[str, Any]) -> list[
         ),
         "unscored",
     )
+
+    def environment(r: dict[str, Any]) -> str:
+        p = r["provenance"]
+        if p and p.get("scorer_image"):
+            return f"{p['scorer_image']}|{p['scorer_runner_hash']}"
+        return bound_env.get(r["task_id"], synthetic_env)
+
     return [
         {
             "task_hash": r["task_hash"],
@@ -235,7 +270,7 @@ def _analysis_rows(rows: list[dict[str, Any]], budgets: dict[str, Any]) -> list[
             if r["status"] == "completed" or r["resolved"] is False
             else None,
             "cost_usd": r["cost_micro"] / 1e6 if r["cost_micro"] is not None else None,
-            "environment": environment,
+            "environment": environment(r),
             "budgets": budgets,
         }
         for r in rows
@@ -244,14 +279,18 @@ def _analysis_rows(rows: list[dict[str, Any]], budgets: dict[str, Any]) -> list[
 
 def result_rows(conn: Conn, run_id: str) -> list[dict[str, Any]]:
     """Canonical pg-result-row/1 input used by the analysis package."""
-    return _analysis_rows(_result_records(conn, run_id), run_view(conn, run_id)["spec"]["budgets"])
+    return _analysis_rows(
+        _result_records(conn, run_id),
+        run_view(conn, run_id)["spec"]["budgets"],
+        _bound_envs(conn, run_id),
+    )
 
 
 def results_export(conn: Conn, run_id: str) -> dict[str, Any]:
     """Export trial details and the canonical inputs used for comparison."""
     run = run_view(conn, run_id)
     rows = _result_records(conn, run_id)
-    analysis_rows = _analysis_rows(rows, run["spec"]["budgets"])
+    analysis_rows = _analysis_rows(rows, run["spec"]["budgets"], _bound_envs(conn, run_id))
     out = []
     for r in rows:
         prov = r.pop("provenance") or {}

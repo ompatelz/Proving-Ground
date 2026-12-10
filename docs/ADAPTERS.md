@@ -16,3 +16,11 @@ An agent is run as one container per attempt: image from the registration, comma
 
 Anvil is not required to exist: `agent_runtime/run.py mock` is a conforming reference. No Anvil
 integration has been run.
+
+## Image-bound tasks
+
+For tasks bound from an imported suite the bundle's `task.files` are the text files exported from the
+pinned image's `/repo` (at most 2000 files / 8 MB), `writable_paths` lists exactly those paths and
+`issue` is the plan's `issue_text`. Hints, gold patches and tests are never included. Return
+full-file `replacements` as usual; paths must be relative, inside the repo and not under `.git`.
+An `anvil` agent registered without `config.command` runs `anvil-pg-adapter`.

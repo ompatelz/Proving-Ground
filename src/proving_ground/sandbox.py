@@ -47,7 +47,7 @@ class AgentRun:
 def agent_command(adapter: str, config: dict[str, Any]) -> list[str]:
     """mock/naive ship the in-repo runtime via -c; anvil runs the registered command verbatim."""
     if adapter == "anvil":
-        return list(config["command"])
+        return list(config.get("command") or ["anvil-pg-adapter"])  # documented default
     return ["python", "-B", "-c", AGENT_SOURCE, adapter]
 
 
@@ -91,10 +91,15 @@ def parse_result(
 
 
 def _reader(
-    stream: Any, marker: bytes, lines: list[str], tail: deque[bytes], size: list[int]
+    stream: Any,
+    marker: bytes,
+    lines: list[str],
+    tail: deque[bytes],
+    size: list[int],
+    max_line: int = MAX_RESULT_LINE,
 ) -> None:
     while True:
-        chunk = stream.readline(MAX_RESULT_LINE + 1)
+        chunk = stream.readline(max_line + 1)
         if not chunk:
             return
         if len(chunk) > MAX_RESULT_LINE and not chunk.endswith(b"\n"):
@@ -134,7 +139,7 @@ def docker_ready() -> bool:
 def remove_container(name: str) -> None:
     try:
         subprocess.run(
-            ["docker", "rm", "-f", name],
+            ["docker", "rm", "-fv", name],  # exactly this container and its anonymous volumes
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=20,
@@ -157,6 +162,10 @@ def run_agent(
     limits: dict[str, Any],
     timeout_s: float,
     stop: threading.Event,
+    read_only: bool = True,
+    user: str = "65534:65534",
+    max_line: int = MAX_RESULT_LINE,
+    workspace_mb: int | None = None,
 ) -> AgentRun:
     argv = [
         "docker",
@@ -167,8 +176,8 @@ def run_agent(
         "--name",
         name,
         f"--network={network or 'none'}",
-        "--read-only",
-        "--user=65534:65534",
+        *(["--read-only"] if read_only else []),
+        f"--user={user}",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
         f"--memory={limits['memory_mb']}m",
@@ -176,6 +185,7 @@ def run_agent(
         f"--cpus={limits['cpus']}",
         f"--pids-limit={limits['pids']}",
         "--tmpfs=/tmp:rw,noexec,nosuid,size=32m",
+        *([f"--tmpfs=/work:rw,nosuid,size={workspace_mb}m"] if workspace_mb else []),
         "--workdir=/tmp",
         "--env",
         "HOME=/tmp",
@@ -196,7 +206,9 @@ def run_agent(
         return AgentRun("launch_failed")
     assert process.stdin is not None and process.stdout is not None
     reader = threading.Thread(
-        target=_reader, args=(process.stdout, marker.encode(), lines, tail, size), daemon=True
+        target=_reader,
+        args=(process.stdout, marker.encode(), lines, tail, size, max_line),
+        daemon=True,
     )
     reader.start()
 

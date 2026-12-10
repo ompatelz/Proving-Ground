@@ -10,6 +10,7 @@ What this does and does not establish:
   ``create_run`` on a bound suite returns 501 rather than pretending.
 """
 
+import json
 import re
 from typing import Any
 
@@ -18,7 +19,7 @@ from psycopg.types.json import Jsonb
 from proving_ground.contracts import fingerprint
 from proving_ground.db import Conn
 from proving_ground.importers import ImportError_, verify_suite
-from proving_ground.registry import Conflict, RegistryError, run_view
+from proving_ground.registry import Conflict, RegistryError, create_run, run_view
 
 IMAGE_DIGEST = re.compile(r"^[a-z0-9][a-z0-9._/:-]{0,200}@sha256:[0-9a-f]{64}$")
 BIND_KEYS = {"suite", "expected_suite_hash", "images", "scorer"}
@@ -54,7 +55,7 @@ def evaluate_cases(fail_to_pass: Any, pass_to_pass: Any, cases: Any) -> dict[str
         name, st = c["name"], c["status"]
         if not isinstance(name, str) or not name:
             raise ValueError("invalid case name")
-        if st not in CASE_STATUSES:
+        if not isinstance(st, str) or st not in CASE_STATUSES:
             raise ValueError(f"invalid case status {st!r}")
         if name in status:
             raise ValueError(f"duplicate case name {name!r}")
@@ -69,6 +70,34 @@ def evaluate_cases(fail_to_pass: Any, pass_to_pass: Any, cases: Any) -> dict[str
         "f2p_total": len(f2p),
         "p2p_total": len(p2p),
     }
+
+
+# 128 MB: /tmp (32) + the /work scratch tmpfs (memory/2 - 32) are RAM and must leave headroom
+MIN_LIMITS = {"memory_mb": 128, "cpu_count": 0.1, "pids": 8, "timeout_s": 1}
+MAX_LIMITS = {"memory_mb": 4096, "cpu_count": 4.0, "pids": 1024}
+
+
+def check_limits(limits: dict[str, Any]) -> None:
+    """Declared caps are run as declared (lowered only above a server ceiling); caps the
+    runtime cannot honour are rejected instead of silently raised."""
+    for key, floor in MIN_LIMITS.items():
+        if limits[key] < floor:
+            raise ValueError(f"limits.{key}={limits[key]} is below the supported minimum {floor}")
+
+
+def parse_manifest(manifest: str) -> dict[str, Any] | None:
+    """The plan if ``manifest`` is a bound-task manifest, else None (a synthetic task)."""
+    if not manifest.startswith('{"kind":"bound"'):
+        return None
+    plan = json.loads(manifest)["plan"]
+    assert isinstance(plan, dict)
+    return plan
+
+
+def dump_manifest(plan: dict[str, Any], plan_hash: str) -> str:
+    return json.dumps(
+        {"kind": "bound", "plan_hash": plan_hash, "plan": plan}, separators=(",", ":")
+    )
 
 
 def _plan(task: dict[str, Any], image: str, scorer: dict[str, Any]) -> dict[str, Any]:
@@ -93,7 +122,8 @@ def _plan(task: dict[str, Any], image: str, scorer: dict[str, Any]) -> dict[str,
             "fail_to_pass": sc["fail_to_pass"],
             "pass_to_pass": sc["pass_to_pass"],
         },
-        "scorer": {"id": scorer["id"], "image": scorer["image"]},
+        # scoring always runs in the task image; this records the effective image, not a claim
+        "scorer": {"id": scorer["id"], "image": image, "image_source": "task_image"},
         "controls_required": ["gold", "empty"],
     }
 
@@ -110,11 +140,11 @@ def bind_suite(conn: Conn, body: dict[str, Any], who: str) -> dict[str, Any]:
         raise RegistryError("expected_suite_hash does not match the supplied suite")
     if not isinstance(images, dict) or not isinstance(scorer, dict):
         raise RegistryError("images and scorer must be objects")
-    if set(scorer) != {"id", "image", "command"} or not all(
+    if not {"id", "command"} <= set(scorer) <= {"id", "image", "command"} or not all(
         isinstance(v, str) and v for v in scorer.values()
     ):
-        raise RegistryError("scorer needs exactly non-empty id, image and command")
-    if not IMAGE_DIGEST.fullmatch(scorer["image"]):
+        raise RegistryError("scorer needs non-empty id and command (and optionally image)")
+    if "image" in scorer and not IMAGE_DIGEST.fullmatch(scorer["image"]):
         raise RegistryError("scorer.image must be pinned by digest")
     plans: dict[str, dict[str, Any]] = {}
     for task in suite["tasks"]:
@@ -127,6 +157,15 @@ def bind_suite(conn: Conn, body: dict[str, Any], who: str) -> dict[str, Any]:
             raise RegistryError(f"task {tid}: needs an image pinned by digest")
         if not task["scoring"]["command"] and not scorer["command"]:
             raise RegistryError(f"task {tid}: no scoring command")
+        if scorer.get("image") not in (None, image):
+            raise RegistryError(
+                f"task {tid}: scoring runs in the task image; a different scorer.image "
+                "is not executable, omit it or make it equal to the task image"
+            )
+        try:
+            check_limits(task["limits"])
+        except ValueError as exc:
+            raise RegistryError(f"task {tid}: {exc}") from exc
         plans[tid] = _plan(task, image, scorer)
     if set(images) - set(plans):
         raise RegistryError(f"images name unknown tasks: {sorted(set(images) - set(plans))}")
@@ -143,6 +182,17 @@ def bind_suite(conn: Conn, body: dict[str, Any], who: str) -> dict[str, Any]:
         ):
             raise Conflict(f"{suite_id}@{version} is bound differently; publish a new version")
         return bound_view(conn, suite_id, version) | {"created": False}
+    conn.execute(
+        "INSERT INTO suites (suite_id, version, suite_hash, provenance, task_count)"
+        " VALUES (%s,%s,%s,%s,%s)",
+        (
+            suite_id,
+            version,
+            suite["suite_hash"],
+            Jsonb({**suite["provenance"], "bound": True}),
+            len(plans),
+        ),
+    )
     conn.execute(
         "INSERT INTO bound_suites VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now())",
         (
@@ -162,6 +212,10 @@ def bind_suite(conn: Conn, body: dict[str, Any], who: str) -> dict[str, Any]:
         conn.execute(
             "INSERT INTO task_plans VALUES (%s,%s,%s,%s,%s)",
             (suite_id, version, tid, Jsonb(plan), fingerprint(plan)),
+        )
+        conn.execute(
+            "INSERT INTO suite_tasks VALUES (%s,%s,%s,%s,%s)",
+            (suite_id, version, tid, fingerprint(plan), dump_manifest(plan, fingerprint(plan))),
         )
         conn.execute(
             "INSERT INTO task_hidden VALUES (%s,%s,%s,%s,%s,%s)",
@@ -194,8 +248,8 @@ def bound_view(conn: Conn, suite_id: str, version: str | None = None) -> dict[st
     return {
         "schema_version": 1,
         **row,
-        "executable": False,
-        "executable_reason": "bound-task execution engine is not implemented in this release",
+        "executable": True,
+        "controls": controls_state(conn, row["suite_id"], row["version"]),
         "plans": plans,
     }
 
@@ -254,18 +308,83 @@ def record_controls(conn: Conn, body: dict[str, Any], who: str) -> dict[str, Any
     return out
 
 
+CONTROL_ADAPTER = {"gold": "control_gold", "empty": "control_empty"}
+
+
 def controls_state(conn: Conn, suite_id: str, version: str) -> dict[str, Any]:
-    """Latest qualifying evidence derived from the append-only history (old rows never change)."""
+    """Latest qualifying evidence derived from the append-only history (old rows never change).
+
+    ``controls_verified`` needs, per kind, a passing attempt whose run used the server-created
+    control agent (adapter control_gold / control_empty). Such agents cannot be registered through
+    the API and take their submission from the hidden gold patch or an empty patch, so the role is
+    proven by construction rather than claimed by a writer."""
     rows = conn.execute(
-        "SELECT kind, run_id FROM suite_controls WHERE suite_id=%s AND version=%s AND passed"
+        "SELECT kind, run_id, detail FROM suite_controls WHERE suite_id=%s AND version=%s AND passed"
         " ORDER BY attempt_id DESC",
         (suite_id, version),
     ).fetchall()
     latest: dict[str, str] = {}
+    verified: dict[str, str] = {}
     for r in rows:
         latest.setdefault(r["kind"], r["run_id"])
+        if r["detail"].get("agent_adapter") == CONTROL_ADAPTER[r["kind"]]:
+            verified.setdefault(r["kind"], r["run_id"])
     return {
         "controls_attested": set(latest) == {"gold", "empty"},
-        "controls_verified": False,  # no trusted control-run path yet
+        "controls_verified": set(verified) == {"gold", "empty"},
         "controls_evidence": latest,
+        "controls_verified_evidence": verified,
     }
+
+
+def _control_agent(conn: Conn, kind: str) -> str:
+    row = {
+        "name": f"pg-control-{kind}",
+        "version": "1",
+        "adapter": CONTROL_ADAPTER[kind],
+        "image": "none",
+        "config": {},
+        "model": "none",
+        "source_revision": "0" * 40,
+    }
+    agent_id = fingerprint(row)
+    conn.execute(
+        "INSERT INTO agents (agent_id, name, version, adapter, image, config, model, source_revision)"
+        " VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+        (
+            agent_id,
+            row["name"],
+            row["version"],
+            row["adapter"],
+            row["image"],
+            Jsonb(row["config"]),
+            row["model"],
+            row["source_revision"],
+        ),
+    )
+    return agent_id
+
+
+def start_control_runs(conn: Conn, suite_id: str, version: str) -> dict[str, Any]:
+    """Create (idempotently) the gold and empty control runs for a bound suite version."""
+    if not conn.execute(
+        "SELECT 1 FROM bound_suites WHERE suite_id=%s AND version=%s", (suite_id, version)
+    ).fetchone():
+        raise KeyError("bound suite")
+    out: dict[str, Any] = {"schema_version": 1, "suite_id": suite_id, "version": version}
+    for kind in ("gold", "empty"):
+        run = create_run(
+            conn,
+            {
+                "client_request_id": f"control-{kind}-{fingerprint([suite_id, version])[:24]}",
+                "agent": {"agent_id": _control_agent(conn, kind)},
+                "suite": {"suite_id": suite_id, "version": version},
+                "seeds": [0],
+                "scorer_version": "control-v1",
+                "analysis_version": "control-v1",
+                "label": f"control-{kind}",
+                "concurrency": 4,
+            },
+        )
+        out[f"{kind}_run_id"] = run["run_id"]
+    return out

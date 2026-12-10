@@ -34,6 +34,8 @@ markers = [
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+# Shipped into task images with unknown Python versions: deliberately plain, untyped stdlib code.
+extend-exclude = ["src/proving_ground/agent_runtime/bound_runner.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
@@ -46,3 +48,4 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
+exclude = ['agent_runtime/bound_runner.py$']
