@@ -1,0 +1,585 @@
+{
+  "analysis_rows": [
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000285,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": true,
+      "seed": 0,
+      "status": "completed",
+      "task_hash": "1afe9e586504ed1de2a4a899a0a5dcba3af5c866f6a802ca6c65ac31bb9f876b",
+      "trial_id": "3b2efd9604c784a51dccca89f53d31a4d083d913c4b3620a7664cc1bfc8a3555"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000285,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": true,
+      "seed": 1,
+      "status": "completed",
+      "task_hash": "1afe9e586504ed1de2a4a899a0a5dcba3af5c866f6a802ca6c65ac31bb9f876b",
+      "trial_id": "a4acebd6844438fe174e4f23d93e51e565bf6bcbe93b87b96ce312875743e52e"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000285,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": true,
+      "seed": 2,
+      "status": "completed",
+      "task_hash": "1afe9e586504ed1de2a4a899a0a5dcba3af5c866f6a802ca6c65ac31bb9f876b",
+      "trial_id": "edce38ff452f7ae41de2bb26498f457c0df2086a5813612b48a47bd241842898"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000255,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": false,
+      "seed": 0,
+      "status": "completed",
+      "task_hash": "6c34eb3e97705b71955131f19970b4f846bc13290f4e7bf4d27735a458eb136c",
+      "trial_id": "5811dc9f949ca2ca7388405fcfb6700ecb2c970cddf5537eb3cadb282c190100"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000255,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": false,
+      "seed": 1,
+      "status": "completed",
+      "task_hash": "6c34eb3e97705b71955131f19970b4f846bc13290f4e7bf4d27735a458eb136c",
+      "trial_id": "04286e7d8b1e78e02ed61ba87f6625539d2c4fba1c609573983ec81183c47c40"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000255,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": false,
+      "seed": 2,
+      "status": "completed",
+      "task_hash": "6c34eb3e97705b71955131f19970b4f846bc13290f4e7bf4d27735a458eb136c",
+      "trial_id": "e989fba93b8df57e4dcde4f3a1fbf54656c5b987c7ebea5ac956611c5e4093c1"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000312,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": true,
+      "seed": 0,
+      "status": "completed",
+      "task_hash": "1709894f249795cd6aab50bb1a7dd54f3dab0fd513dbffe4f2622a7a4ab3a015",
+      "trial_id": "ec05b75997dea2c95c077c4897aa93a25d2ed7a2767d8602c2b17d5d183df439"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000312,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": true,
+      "seed": 1,
+      "status": "completed",
+      "task_hash": "1709894f249795cd6aab50bb1a7dd54f3dab0fd513dbffe4f2622a7a4ab3a015",
+      "trial_id": "bb5af0d5cd740babee721865a056206d4e207852b306ebcaa732c11d57bad6c4"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000312,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": true,
+      "seed": 2,
+      "status": "completed",
+      "task_hash": "1709894f249795cd6aab50bb1a7dd54f3dab0fd513dbffe4f2622a7a4ab3a015",
+      "trial_id": "96e27c2ee5692f98bdd6d27776c423c7140b9081c1138098d095f5be52cdf6d7"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000261,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": false,
+      "seed": 0,
+      "status": "completed",
+      "task_hash": "2d255d38502db7cba055c472f1786df95eb228c31ec527f144996c466511def8",
+      "trial_id": "087f3d9c019b505f6bfd41fda24343e7bebd6150344a1e9ab7b2b3dfcd6c2f10"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000261,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": false,
+      "seed": 1,
+      "status": "completed",
+      "task_hash": "2d255d38502db7cba055c472f1786df95eb228c31ec527f144996c466511def8",
+      "trial_id": "22bf10deb76c250688250489432478483d52dd0ce4344df2921991ec123ff6ba"
+    },
+    {
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000261,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "resolved": false,
+      "seed": 2,
+      "status": "completed",
+      "task_hash": "2d255d38502db7cba055c472f1786df95eb228c31ec527f144996c466511def8",
+      "trial_id": "9aa154c480848a6e952114d46909130dbb594047b4ab58fc5429ce425f2985a8"
+    }
+  ],
+  "results": [
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000285,
+      "counts_for_agent_quality": true,
+      "detail": "exit=0",
+      "duration_ms": 11858,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "dbf3437f60e62abfd39231d5c2afb4ec288b7c11c1061a5500cee342f5902c77",
+      "resolved": true,
+      "seed": 0,
+      "status": "completed",
+      "task_hash": "1afe9e586504ed1de2a4a899a0a5dcba3af5c866f6a802ca6c65ac31bb9f876b",
+      "task_id": "syn-add",
+      "tokens_in": 50,
+      "tokens_out": 9,
+      "trial_id": "3b2efd9604c784a51dccca89f53d31a4d083d913c4b3620a7664cc1bfc8a3555"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000285,
+      "counts_for_agent_quality": true,
+      "detail": "exit=0",
+      "duration_ms": 8765,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "79f174a3aa65dc39f0948bce249a217afd27834462d76bd5bbe58c4981ccaf5a",
+      "resolved": true,
+      "seed": 1,
+      "status": "completed",
+      "task_hash": "1afe9e586504ed1de2a4a899a0a5dcba3af5c866f6a802ca6c65ac31bb9f876b",
+      "task_id": "syn-add",
+      "tokens_in": 50,
+      "tokens_out": 9,
+      "trial_id": "a4acebd6844438fe174e4f23d93e51e565bf6bcbe93b87b96ce312875743e52e"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000285,
+      "counts_for_agent_quality": true,
+      "detail": "exit=0",
+      "duration_ms": 8687,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "0a03ff2e142cf045af3be00260c34dcf37cdc0d95db18b302c7a9373770c029d",
+      "resolved": true,
+      "seed": 2,
+      "status": "completed",
+      "task_hash": "1afe9e586504ed1de2a4a899a0a5dcba3af5c866f6a802ca6c65ac31bb9f876b",
+      "task_id": "syn-add",
+      "tokens_in": 50,
+      "tokens_out": 9,
+      "trial_id": "edce38ff452f7ae41de2bb26498f457c0df2086a5813612b48a47bd241842898"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000255,
+      "counts_for_agent_quality": true,
+      "detail": "exit=1",
+      "duration_ms": 9077,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "7a52ad6065b2273694fc20b3db95ada2b850b2945c7a8364a487148f3986e824",
+      "resolved": false,
+      "seed": 0,
+      "status": "completed",
+      "task_hash": "6c34eb3e97705b71955131f19970b4f846bc13290f4e7bf4d27735a458eb136c",
+      "task_id": "syn-clamp",
+      "tokens_in": 55,
+      "tokens_out": 6,
+      "trial_id": "5811dc9f949ca2ca7388405fcfb6700ecb2c970cddf5537eb3cadb282c190100"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000255,
+      "counts_for_agent_quality": true,
+      "detail": "exit=1",
+      "duration_ms": 11171,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "3e8f05b453e4aee5e7fd5f16bf73e901a4aca49d75bac5c7ddbc806a5fb9876d",
+      "resolved": false,
+      "seed": 1,
+      "status": "completed",
+      "task_hash": "6c34eb3e97705b71955131f19970b4f846bc13290f4e7bf4d27735a458eb136c",
+      "task_id": "syn-clamp",
+      "tokens_in": 55,
+      "tokens_out": 6,
+      "trial_id": "04286e7d8b1e78e02ed61ba87f6625539d2c4fba1c609573983ec81183c47c40"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000255,
+      "counts_for_agent_quality": true,
+      "detail": "exit=1",
+      "duration_ms": 7797,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "b2d42de92a4a12ad3bc86baffbc2344aa423b7c39d06bbe47ed6e3fa3ed76a62",
+      "resolved": false,
+      "seed": 2,
+      "status": "completed",
+      "task_hash": "6c34eb3e97705b71955131f19970b4f846bc13290f4e7bf4d27735a458eb136c",
+      "task_id": "syn-clamp",
+      "tokens_in": 55,
+      "tokens_out": 6,
+      "trial_id": "e989fba93b8df57e4dcde4f3a1fbf54656c5b987c7ebea5ac956611c5e4093c1"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000312,
+      "counts_for_agent_quality": true,
+      "detail": "exit=0",
+      "duration_ms": 8843,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "051c8f5423d2e07bd86cd2937d88f52d5100c45818d4b65e03fad5b25309d0f7",
+      "resolved": true,
+      "seed": 0,
+      "status": "completed",
+      "task_hash": "1709894f249795cd6aab50bb1a7dd54f3dab0fd513dbffe4f2622a7a4ab3a015",
+      "task_id": "syn-even",
+      "tokens_in": 54,
+      "tokens_out": 10,
+      "trial_id": "ec05b75997dea2c95c077c4897aa93a25d2ed7a2767d8602c2b17d5d183df439"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000312,
+      "counts_for_agent_quality": true,
+      "detail": "exit=0",
+      "duration_ms": 5046,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "7f74928f1e7f20143e4b5b6a29a00f44ecae0e1b67a79ad3a48615f8fd34c13b",
+      "resolved": true,
+      "seed": 1,
+      "status": "completed",
+      "task_hash": "1709894f249795cd6aab50bb1a7dd54f3dab0fd513dbffe4f2622a7a4ab3a015",
+      "task_id": "syn-even",
+      "tokens_in": 54,
+      "tokens_out": 10,
+      "trial_id": "bb5af0d5cd740babee721865a056206d4e207852b306ebcaa732c11d57bad6c4"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000312,
+      "counts_for_agent_quality": true,
+      "detail": "exit=0",
+      "duration_ms": 8468,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "3962a648b4bbb96cb59222b8a66f0c94e4ec814be22c9105b347285db22a4218",
+      "resolved": true,
+      "seed": 2,
+      "status": "completed",
+      "task_hash": "1709894f249795cd6aab50bb1a7dd54f3dab0fd513dbffe4f2622a7a4ab3a015",
+      "task_id": "syn-even",
+      "tokens_in": 54,
+      "tokens_out": 10,
+      "trial_id": "96e27c2ee5692f98bdd6d27776c423c7140b9081c1138098d095f5be52cdf6d7"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000261,
+      "counts_for_agent_quality": true,
+      "detail": "exit=1",
+      "duration_ms": 10875,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "e15f7d254a8894bd5a6eec4f1e82ae94c259d1b866af06779bf2ee0a60ba2a02",
+      "resolved": false,
+      "seed": 0,
+      "status": "completed",
+      "task_hash": "2d255d38502db7cba055c472f1786df95eb228c31ec527f144996c466511def8",
+      "task_id": "syn-reverse",
+      "tokens_in": 57,
+      "tokens_out": 6,
+      "trial_id": "087f3d9c019b505f6bfd41fda24343e7bebd6150344a1e9ab7b2b3dfcd6c2f10"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000261,
+      "counts_for_agent_quality": true,
+      "detail": "exit=1",
+      "duration_ms": 13171,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "57ae707983e1c0dd5cd8d4335258a33d55b5732bc86f9c868501e59ddaae0ce6",
+      "resolved": false,
+      "seed": 1,
+      "status": "completed",
+      "task_hash": "2d255d38502db7cba055c472f1786df95eb228c31ec527f144996c466511def8",
+      "task_id": "syn-reverse",
+      "tokens_in": 57,
+      "tokens_out": 6,
+      "trial_id": "22bf10deb76c250688250489432478483d52dd0ce4344df2921991ec123ff6ba"
+    },
+    {
+      "attempt_count": 1,
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "cost_usd": 0.000261,
+      "counts_for_agent_quality": true,
+      "detail": "exit=1",
+      "duration_ms": 8953,
+      "environment": "python:3.12-slim|84cd1b063f07ae8244a925c8b70077a19cd5702dcca340233681343ae3b98473",
+      "identity": "d0ab22e1da118c7cb659ec418b63244373b38fc34b2a37e5b3c710e5474d5f6e",
+      "resolved": false,
+      "seed": 2,
+      "status": "completed",
+      "task_hash": "2d255d38502db7cba055c472f1786df95eb228c31ec527f144996c466511def8",
+      "task_id": "syn-reverse",
+      "tokens_in": 57,
+      "tokens_out": 6,
+      "trial_id": "9aa154c480848a6e952114d46909130dbb594047b4ab58fc5429ce425f2985a8"
+    }
+  ],
+  "run": {
+    "agent": {
+      "agent_id": "0d3fc688328876e22cad84fe9e3677c6a81074ee7fb84d7621c22b5bdf4dc62f",
+      "git_sha": "synthetic",
+      "model": "mock-model",
+      "name": "naive-baseline",
+      "version": "1"
+    },
+    "analysis_version": "none",
+    "cache_identity": null,
+    "cancel_requested": false,
+    "concurrency": 4,
+    "created_at": "2026-12-10T10:12:03.952702+00:00",
+    "label": "naive-baseline@1",
+    "max_attempts": 3,
+    "progress": {
+      "cancelled": 0,
+      "completed": 12,
+      "failed": 0,
+      "queued": 0,
+      "running": 0,
+      "total": 12
+    },
+    "request_id": "evid1-base",
+    "run_id": "4936a7a80de8427c83754d38c3fd907f",
+    "schema_version": 1,
+    "scorer_version": "docker-unittest-runner",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "spec": {
+      "analysis_version": "none",
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "limits": {
+        "cpus": 1.0,
+        "memory_mb": 256,
+        "pids": 64
+      },
+      "scorer_version": "docker-unittest-runner",
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "task_ids": [
+        "syn-add",
+        "syn-clamp",
+        "syn-even",
+        "syn-reverse"
+      ]
+    },
+    "status": "completed",
+    "suite": {
+      "hash": "8f07c8880336ab38e8c29b872e0eba1d5486639561b43dad19d06b2abb7173d1",
+      "provenance": {
+        "acquired_on": "generated",
+        "exclusion_rationale": "none",
+        "source": "proving-ground synthetic harness suite",
+        "terms_review": "not applicable: original synthetic code"
+      },
+      "suite_id": "synthetic",
+      "task_count": 4,
+      "version": "synthetic-v1"
+    },
+    "summary": {
+      "agent_failures": 6,
+      "cost_per_resolved_usd": 0.0005565,
+      "cost_per_trial_usd": 0.00027825,
+      "infra_failures": 0,
+      "interval_method": "wilson",
+      "level": 0.95,
+      "n_trials": 12,
+      "rate": 0.5,
+      "rate_high": 0.7462184038374761,
+      "rate_low": 0.25378159616252394,
+      "reserved_usd": 0.0,
+      "resolved": 6,
+      "retries": 0,
+      "run_cost_cap_usd": 1.0,
+      "spent_usd": 0.003339,
+      "tokens": 741
+    },
+    "synthetic": true
+  },
+  "schema_version": 1,
+  "summary": {
+    "agent_side_trials": 12,
+    "excluded": {},
+    "resolved": 6,
+    "unfinished": 0
+  }
+}
