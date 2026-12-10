@@ -5,6 +5,8 @@ that fails the tests) is an agent-side status; Docker/engine/launch failures, lo
 worker shutdowns are infrastructure attempts that are retried and never counted against the agent.
 """
 
+import dataclasses
+import hashlib
 import json
 import os
 import subprocess
@@ -17,7 +19,7 @@ from typing import Any
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from proving_ground import bound_exec, budget, leases, sandbox
+from proving_ground import bound_exec, budget, leases, patching, sandbox
 from proving_ground.binding import parse_manifest
 from proving_ground.contracts import Submission, fingerprint
 from proving_ground.db import Conn, deployment_id, make_pool
@@ -30,6 +32,34 @@ def _safe_limits(plan: dict[str, Any]) -> dict[str, Any] | None:
         return bound_exec.effective_limits(plan)
     except ValueError:
         return None  # legacy plan below the supported minimum: already reported as scorer_error
+
+
+MAX_DIFF_EVIDENCE = patching.MAX_DIFF_BYTES  # stored diff evidence is capped like an accepted diff
+
+
+def _evidence_bytes(text: str) -> tuple[bytes, bool, bool]:
+    """(bytes, transcoded, truncated) of retained text evidence. A lone surrogate (valid JSON, not
+    valid UTF-8) is stored as a visible backslash escape instead of raising."""
+    try:
+        raw, transcoded = text.encode("utf-8"), False
+    except UnicodeEncodeError:
+        raw, transcoded = text.encode("utf-8", "backslashreplace"), True
+    return raw[:MAX_DIFF_EVIDENCE], transcoded, len(raw) > MAX_DIFF_EVIDENCE
+
+
+def _evidence(fmt: str, execution: str, artifacts: dict[str, dict[str, bool]]) -> dict[str, Any]:
+    """Provenance for retained submission artifacts. The stored artifacts (and their sha256 in the
+    artifacts table) are *evidence*; ``execution_sha256`` hashes the exact content that was applied
+    and scored. ``artifacts`` records, per retained artifact, whether secrets were redacted from
+    it, whether lone surrogates were escaped and whether it was truncated."""
+    changed = any(flag for flags in artifacts.values() for flag in flags.values())
+    return {
+        "format": fmt,
+        "execution_sha256": hashlib.sha256(execution.encode("utf-8", "surrogatepass")).hexdigest(),
+        "redacted": any(flags.get("redacted") for flags in artifacts.values()),
+        "artifact_content": "redacted_evidence" if changed else "verbatim",
+        "artifacts": artifacts,
+    }
 
 
 def code_commit() -> str:
@@ -216,6 +246,27 @@ class Worker:
             return self._after_stop(claim, state, started)
         self._finish_bound(claim, plan, score, {}, started, None, f"control_{control}")
 
+    def _apply_diff(
+        self,
+        claim: dict[str, Any],
+        plan: dict[str, Any] | None,
+        task: Any,
+        diff: str,
+        baseline: dict[str, str],
+    ) -> patching.AppliedPatch:
+        """Apply a pg-unified-diff/1 submission to the exported baseline (PatchError if invalid)."""
+        if plan is None:  # synthetic task: only its declared writable files, modifications only
+            return patching.apply_diff(
+                diff, baseline, allowed=set(task.writable_paths), allow_add_delete=False
+            )
+        with self.pool.connection() as conn:
+            hidden = conn.execute(
+                "SELECT test_patch, test_files FROM task_hidden"
+                " WHERE suite_id=%s AND version=%s AND task_id=%s",
+                (claim["suite_id"], claim["suite_version"], claim["task_id"]),
+            ).fetchone()
+        return patching.apply_diff(diff, baseline, protected=patching.protected_paths(hidden or {}))
+
     def _score_bound(
         self,
         claim: dict[str, Any],
@@ -224,6 +275,8 @@ class Worker:
         reps: list[list[str]] | None,
         gold: bool,
         stop: threading.Event,
+        deletions: list[str] | None = None,
+        creations: list[str] | None = None,
     ) -> Score:
         with self.pool.connection() as conn:
             hidden = conn.execute(
@@ -241,6 +294,8 @@ class Worker:
             plan,
             hidden,
             replacements=reps,
+            deletions=deletions,
+            creations=creations,
             gold=gold,
             name=f"pg-score-{claim['trial_id'][:12]}-{claim['attempt_no']}-{uuid.uuid4().hex[:6]}",
             labels={
@@ -263,6 +318,7 @@ class Worker:
         ledger: dict[str, int] | None,
         role: str,
         agent_limits: dict[str, Any] | None = None,
+        evidence: dict[str, Any] | None = None,
     ) -> None:
         cases = [{"name": c.name, "status": c.status} for c in score.cases]
         artifacts["score"] = json.dumps(
@@ -277,6 +333,8 @@ class Worker:
             "scorer_effective_limits": _safe_limits(plan),
             "agent_effective_limits": agent_limits,  # None for trusted controls (no agent)
         }
+        if evidence:
+            extra["submission_evidence"] = evidence
         if score.outcome == "infra_error":
             return self._infra(claim, score.detail)
         if score.outcome == "scorer_error":
@@ -359,7 +417,9 @@ class Worker:
         if why_not:
             return self._finish(claim, "scorer_error", None, why_not, [], {}, started)
         runnable = ""
+        baseline: dict[str, str] = {}
         if plan is None:
+            baseline = dict(task.files)
             bundle = json.dumps(
                 {
                     "task": {
@@ -391,6 +451,7 @@ class Worker:
                 return self._finish(claim, "scorer_error", None, exported.error, [], {}, started)
             if exported.error:
                 return self._infra(claim, exported.error)
+            baseline = exported.files
             bundle = json.dumps(
                 {
                     "task": {
@@ -457,7 +518,7 @@ class Worker:
                 claim, status, False, f"agent exit={run.exit_code}", [], artifacts, started, ledger
             )
         try:
-            reps, trace = sandbox.parse_result(run.result_lines[0], marker, (token,))
+            submission, trace = sandbox.parse_submission(run.result_lines[0], marker, (token,))
         except ValueError as exc:
             return self._finish(
                 claim,
@@ -469,21 +530,66 @@ class Worker:
                 started,
                 ledger,
             )
-        artifacts["patch"] = json.dumps(reps, sort_keys=True).encode()
+        deletions: list[str] = []
+        creations: list[str] = []
+        secrets = (token,)  # the attempt's proxy credential, known to the agent: never retained
+        if isinstance(
+            submission, str
+        ):  # versioned unified diff: applied here, exactly or not at all
+            execution, fmt = submission, "unified_diff"
+            shown = sandbox.redact(submission, secrets)
+            raw, transcoded, truncated = _evidence_bytes(shown)
+            artifacts["submission_diff"] = raw
+            diff_flags = {
+                "redacted": shown != submission,
+                "transcoded": transcoded,
+                "truncated": truncated,
+            }
+            try:
+                applied = self._apply_diff(
+                    claim, plan, task if plan is None else None, submission, baseline
+                )
+            except patching.PatchError as exc:
+                artifacts["trace"] = json.dumps(trace).encode()
+                return self._finish(
+                    claim, "agent_error", False,
+                    sandbox.redact(f"invalid submission: {exc}", secrets)[:500], [], artifacts,
+                    started, ledger,
+                    evidence=_evidence(fmt, execution, {"submission_diff": diff_flags}),
+                )  # fmt: skip
+            reps, deletions, creations = applied.replacements, applied.deletions, applied.creations
+        else:
+            reps = submission
+            execution, fmt = json.dumps(reps, sort_keys=True), "replacements"
+            diff_flags = None
+        # scoring above/below uses the original `reps`; retained artifacts are redacted evidence
+        shown_reps = [[sandbox.redact(p, secrets), sandbox.redact(c, secrets)] for p, c in reps]
+        flags = {"patch": {"redacted": shown_reps != reps}}
+        if diff_flags is not None:
+            flags["submission_diff"] = diff_flags
+        evidence = _evidence(fmt, execution, flags)
+        artifacts["patch"] = json.dumps(shown_reps, sort_keys=True).encode()
         artifacts["trace"] = json.dumps(trace).encode()
         if plan is not None:
             if state["hb"] != "ok":
                 return self._after_stop_with(claim, state, artifacts, started, ledger)
-            bound_score = self._score_bound(claim, plan, runnable, reps, False, stop)
+            bound_score = self._score_bound(
+                claim, plan, runnable, reps, False, stop, deletions, creations
+            )
             if state["hb"] != "ok":
                 return self._after_stop_with(claim, state, artifacts, started, ledger)
-            return self._finish_bound(
-                claim, plan, bound_score, artifacts, started, ledger, "agent", agent_limits
+            bound_score = dataclasses.replace(
+                bound_score, detail=sandbox.redact(bound_score.detail, secrets)
             )
+            return self._finish_bound(
+                claim, plan, bound_score, artifacts, started, ledger, "agent", agent_limits,
+                evidence,
+            )  # fmt: skip
         assert task is not None
         # Fresh trusted container; the agent sandbox is already gone (--rm) and shared nothing.
         scorer = DockerScorer(self.scorer_image, int(spec["budgets"]["score_timeout_s"]))
         score = scorer.score(task, Submission(tuple((p, c) for p, c in reps)))
+        score = dataclasses.replace(score, detail=sandbox.redact(score.detail, secrets))
         if state["hb"] == "fenced":
             return  # lost the lease while scoring: the new holder's result is the only one
         if state["hb"] == "shutdown":
@@ -508,6 +614,7 @@ class Worker:
                 artifacts,
                 started,
                 ledger,
+                evidence=evidence,
             )
         # completed or scorer_timeout (the latter mirrors the evidence store: unresolved, agent-side)
         self._finish(
@@ -520,6 +627,7 @@ class Worker:
             started,
             ledger,
             score=score.outcome,
+            evidence=evidence,
         )
 
     def _finish(
@@ -534,6 +642,7 @@ class Worker:
         ledger: dict[str, int] | None = None,
         score: str = "",
         extra: dict[str, Any] | None = None,
+        evidence: dict[str, Any] | None = None,
     ) -> None:
         agent_id = claim["agent_id"]
         provenance = {
@@ -555,6 +664,8 @@ class Worker:
             "budgets": claim["spec"]["budgets"],
             "synthetic_or_observed": os.environ.get("PG_RESULT_KIND", "unspecified"),
         }
+        if evidence:
+            provenance["submission_evidence"] = evidence
         if extra:  # image-bound tasks: the identity of what actually scored the trial
             provenance |= extra
             provenance["scorer_image"] = extra["task_image"]
