@@ -90,11 +90,12 @@ Documented path `docker compose up` on an isolated project: temp copy of `compos
 including image build, migrations applied `[1, 2, 3, 4, 10, 20]`, `GET /healthz` returned 200 `{"status":"ok"}`.
 Torn down with `down -v` for that project only; unrelated containers and networks were untouched.
 
-Startup docs note for the owner (nothing patched): `compose.yaml` fixes the network name `pg-agents`
-(`agents: {name: pg-agents, internal: true}`), so a second Compose project on the same Docker engine collides with
-an already running project that owns it. The smoke run renamed it in the temp copy. Also, `PG_DB_PORT`/`PG_API_PORT`
-must be changed manually when 5432/8000 are in use (documented in `.env.example`). `/readyz` and `/api/v1/suites`
-are not routes (404); `/healthz` is the health check.
+Startup docs note: `compose.yaml` on `main` at the time fixed the agents network name `pg-agents`
+(engine-global), so a second project collided with a running one; the smoke run renamed it in a temp copy. That is
+addressed separately in PR #23 (`PG_AGENT_NETWORK`, default unchanged), which also demonstrates two projects with
+distinct names, ports and volumes; the numbers here do not depend on it. `PG_DB_PORT`/`PG_API_PORT` must still be
+changed manually when 5432/8000 are in use. `/readyz` and `/api/v1/suites` are not routes (404); `/healthz` is the
+health check.
 
 ## Measured vs not yet measured
 
