@@ -23,7 +23,7 @@ the public dataset and its terms review, human labellers, Anvil with a model).
 | Image-bound task execution: hidden-test scoring, F2P/P2P rule, gold/empty controls, bounded scorer limits | implemented; run live on a **locally built synthetic repo image** only; no real repo image or log-parser scorer | `bound_exec.py`, `agent_runtime/bound_runner.py`, `binding.py` |
 | Paired statistics, MDE, failure taxonomy, gate | implemented, simulation-validated | `analysis/`, `docs/STATS.md` |
 | Suite importers (custom, SWE-bench file) | implemented; no real dataset acquired | `importers/`, `docs/IMPORTERS.md` |
-| Review dashboard | implemented; live check on synthetic data at a **real 390 px and 1280 px viewport** (CDP); a clipping defect found there is fixed in PR #31 | `dashboard/`, `dashboard/tools/viewport_check.mjs` |
+| Review dashboard | implemented; live check on synthetic data at a **real 390 px and 1280 px viewport** (CDP); a clipping defect found there was fixed in PR #31 (merged) | `dashboard/`, `dashboard/tools/viewport_check.mjs` |
 | Gate action | implemented; ran on a real GitHub runner (synthetic data, runner-local API); no real PR comment | `action/`, `.github/workflows/action-integration.yml` |
 | Management CLI, artifact quotas/retention, failure annotations | implemented; **no human labels exist** | `client_cli.py`, `artifact_lifecycle.py`, `annotations.py` |
 | Queue-only benchmark | measured on one laptop, **queue only, not agent throughput** | `tools/benchmark_queue.py`, `docs/BENCHMARKS.md` |
