@@ -43,8 +43,22 @@ elif mode == "diff":
     out = {{"patch": {{"format": "pg-unified-diff/1", "diff": diff}}, "trace": trace}}
 else:
     nl = chr(10)
-    bad = nl.join(["--- a/" + tok + ".py", "+++ b/" + tok + ".py", "@@ -1 +1 @@", "-a", "+b", ""])
-    out = {{"patch": {{"format": "pg-unified-diff/1", "diff": bad}}, "trace": trace}}
+    lone = chr(0xD800)  # valid JSON text once escaped, not encodable as UTF-8
+    fix = "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
+                                       "a/" + path, "b/" + path))
+    if mode == "section":  # token only in the (ignored) hunk section label of an otherwise valid diff
+        new = {GOLD!r}
+        fix = "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
+                                           "a/" + path, "b/" + path))
+        fix = fix.replace(nl + "@@ ", nl + "@@ ", 1)
+        head, _, rest = fix.partition(nl + "@@ ")
+        hunk, _, tail = rest.partition(nl)
+        diff = head + nl + "@@ " + hunk + " " + tok + nl + tail
+    elif mode == "surrogate":
+        diff = nl.join(["--- a/" + tok + lone + ".py", "+++ b/" + lone + ".py", "@@ -1 +1 @@", "-a", "+b", ""])
+    else:
+        diff = nl.join(["--- a/" + tok + ".py", "+++ b/" + tok + ".py", "@@ -1 +1 @@", "-a", "+b", ""])
+    out = {{"patch": {{"format": "pg-unified-diff/1", "diff": diff}}, "trace": trace}}
 print(marker + json.dumps(out))
 """
 
@@ -141,3 +155,31 @@ def test_credential_in_a_rejected_diff_path_is_not_retained_in_error_or_artifact
     assert "[REDACTED]" in res["detail"] and "[REDACTED]" in stored["submission_diff"]
     _assert_clean(token, stored, served, res)
     assert res["provenance"]["submission_evidence"]["redacted"] is True
+
+
+def test_token_only_in_ignored_diff_text_marks_the_diff_artifact_redacted(pool, api, tokens):
+    token, stored, served, res, sha = _scenario(pool, api, tokens, "section")
+    assert res["status"] == "completed" and res["resolved"] is True, res[
+        "detail"
+    ]  # original scored
+    _assert_clean(token, stored, served, res)
+    assert "[REDACTED]" in stored["submission_diff"]
+    ev = res["provenance"]["submission_evidence"]
+    assert ev["redacted"] is True and ev["artifact_content"] == "redacted_evidence"
+    assert ev["artifacts"]["submission_diff"]["redacted"] is True
+    assert ev["artifacts"]["patch"]["redacted"] is False  # the applied content has no secret
+    assert json.loads(stored["patch"]) == [[PATH, GOLD]]
+
+
+def test_lone_surrogate_in_a_diff_is_a_deterministic_agent_error_without_credentials(
+    pool, api, tokens
+):
+    token, stored, served, res, sha = _scenario(pool, api, tokens, "surrogate")
+    assert res["status"] == "agent_error"  # deterministic, not an infra retry/crash
+    assert "not valid UTF-8" in res["detail"]
+    _assert_clean(token, stored, served, res)
+    ev = res["provenance"]["submission_evidence"]
+    assert ev["artifacts"]["submission_diff"] == {
+        "redacted": True, "transcoded": True, "truncated": False
+    }  # fmt: skip
+    assert "ud800" in stored["submission_diff"]  # visible escape, not a crash

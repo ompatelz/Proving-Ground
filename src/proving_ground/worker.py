@@ -34,15 +34,31 @@ def _safe_limits(plan: dict[str, Any]) -> dict[str, Any] | None:
         return None  # legacy plan below the supported minimum: already reported as scorer_error
 
 
-def _evidence(fmt: str, execution: str, redacted: bool) -> dict[str, Any]:
+MAX_DIFF_EVIDENCE = patching.MAX_DIFF_BYTES  # stored diff evidence is capped like an accepted diff
+
+
+def _evidence_bytes(text: str) -> tuple[bytes, bool, bool]:
+    """(bytes, transcoded, truncated) of retained text evidence. A lone surrogate (valid JSON, not
+    valid UTF-8) is stored as a visible backslash escape instead of raising."""
+    try:
+        raw, transcoded = text.encode("utf-8"), False
+    except UnicodeEncodeError:
+        raw, transcoded = text.encode("utf-8", "backslashreplace"), True
+    return raw[:MAX_DIFF_EVIDENCE], transcoded, len(raw) > MAX_DIFF_EVIDENCE
+
+
+def _evidence(fmt: str, execution: str, artifacts: dict[str, dict[str, bool]]) -> dict[str, Any]:
     """Provenance for retained submission artifacts. The stored artifacts (and their sha256 in the
-    artifacts table) are *evidence*, redacted of known credentials; ``execution_sha256`` hashes the
-    exact content that was applied and scored."""
+    artifacts table) are *evidence*; ``execution_sha256`` hashes the exact content that was applied
+    and scored. ``artifacts`` records, per retained artifact, whether secrets were redacted from
+    it, whether lone surrogates were escaped and whether it was truncated."""
+    changed = any(flag for flags in artifacts.values() for flag in flags.values())
     return {
         "format": fmt,
-        "execution_sha256": hashlib.sha256(execution.encode()).hexdigest(),
-        "artifact_content": "redacted_evidence" if redacted else "verbatim",
-        "redacted": redacted,
+        "execution_sha256": hashlib.sha256(execution.encode("utf-8", "surrogatepass")).hexdigest(),
+        "redacted": any(flags.get("redacted") for flags in artifacts.values()),
+        "artifact_content": "redacted_evidence" if changed else "verbatim",
+        "artifacts": artifacts,
     }
 
 
@@ -522,7 +538,13 @@ class Worker:
         ):  # versioned unified diff: applied here, exactly or not at all
             execution, fmt = submission, "unified_diff"
             shown = sandbox.redact(submission, secrets)
-            artifacts["submission_diff"] = shown.encode()
+            raw, transcoded, truncated = _evidence_bytes(shown)
+            artifacts["submission_diff"] = raw
+            diff_flags = {
+                "redacted": shown != submission,
+                "transcoded": transcoded,
+                "truncated": truncated,
+            }
             try:
                 applied = self._apply_diff(
                     claim, plan, task if plan is None else None, submission, baseline
@@ -533,15 +555,19 @@ class Worker:
                     claim, "agent_error", False,
                     sandbox.redact(f"invalid submission: {exc}", secrets)[:500], [], artifacts,
                     started, ledger,
-                    evidence=_evidence(fmt, execution, shown != execution),
+                    evidence=_evidence(fmt, execution, {"submission_diff": diff_flags}),
                 )  # fmt: skip
             reps, deletions, creations = applied.replacements, applied.deletions, applied.creations
         else:
             reps = submission
             execution, fmt = json.dumps(reps, sort_keys=True), "replacements"
+            diff_flags = None
         # scoring above/below uses the original `reps`; retained artifacts are redacted evidence
         shown_reps = [[sandbox.redact(p, secrets), sandbox.redact(c, secrets)] for p, c in reps]
-        evidence = _evidence(fmt, execution, shown_reps != reps)
+        flags = {"patch": {"redacted": shown_reps != reps}}
+        if diff_flags is not None:
+            flags["submission_diff"] = diff_flags
+        evidence = _evidence(fmt, execution, flags)
         artifacts["patch"] = json.dumps(shown_reps, sort_keys=True).encode()
         artifacts["trace"] = json.dumps(trace).encode()
         if plan is not None:

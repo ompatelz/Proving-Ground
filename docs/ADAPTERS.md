@@ -54,6 +54,9 @@ text in `summary` cannot be proven reasoning-free. Each result's provenance has 
 `execution_sha256` hashes the exact content that was applied (replacements as canonical JSON, or the
 diff text), `redacted`/`artifact_content` say whether the stored artifacts differ from it, and the
 `sha256` in the artifacts table describes the stored (redacted) evidence.
+`redacted` is true if any retained representation (`patch`, `submission_diff`) was redacted; `artifacts.<name>`
+has per-artifact `redacted`/`transcoded`/`truncated` flags. A diff that is not valid UTF-8 (e.g. a lone
+surrogate) is an `agent_error`; its stored evidence is backslash-escaped and capped.
 The in-repo `mock` adapter returns a diff for tasks listed in `config.diffs` ({task_id: diff text}).
 
 Anvil is not required to exist: `agent_runtime/run.py mock` is a conforming reference. No Anvil
