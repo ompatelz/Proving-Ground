@@ -182,6 +182,19 @@ immutable writer choice kept for backward compatibility: such a suite (and every
 before migration 0040) reports `controls_policy: waived`, cannot start control runs and can never be
 `controls_verified`; a writer pointing `POST /v1/suites/controls` at ordinary mock runs is
 "attested" only. Re-importing a version with a different policy or gold is a 409.
+
+**Controls are bound to the scorer environment.** Each control attempt records, per task hash, the
+scorer identity that actually scored it (image, resolved image ID, runner hash). A run pair verifies
+only if gold and empty were scored in the same environment; `controls_verified` is evidence per
+environment (`controls_environments`), and within an environment the newest attempt per kind decides
+(a later failing generation revokes it). Comparison and gate eligibility is checked against the
+environment that scored every completed trial of the compared runs, so a pass for runner A / image A
+never authorises metrics produced under runner B / image B (409 at comparison creation, pass withheld
+at gate time). Run creation cannot know the environment yet and only needs some verified environment.
+After an environment change request fresh controls with
+`POST /v1/suites/{id}/controls/run?version=&generation=<id>`: the same generation is idempotent,
+a new one creates new runs and never rewrites history. Attempts recorded before this change carry no
+environment and therefore request a fresh generation.
 Claims fail closed: `POST /v1/comparisons` returns 409 when a `required` suite lacks verified
 controls, comparison and gate responses carry `controls: {verified, waived, suites}`, and a gate
 `pass` is withheld (`inconclusive`, with a reason) whenever the compared suites are not verified,
