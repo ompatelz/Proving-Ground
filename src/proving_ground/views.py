@@ -206,15 +206,52 @@ def trial_detail(conn: Conn, trial_id: str) -> dict[str, Any]:
     }
 
 
-def results_export(conn: Conn, run_id: str) -> dict[str, Any]:
-    """Task-level rows (pg-result-row/1 superset) that analyses recompute from."""
-    run = run_view(conn, run_id)
-    rows = conn.execute(
+def _result_records(conn: Conn, run_id: str) -> list[dict[str, Any]]:
+    return conn.execute(
         "SELECT t.task_id, t.task_hash, t.seed, t.identity, t.trial_id, t.status, t.attempt_count, r.resolved,"
         " r.cost_micro, r.tokens_in, r.tokens_out, r.duration_ms, r.detail, r.provenance FROM trials t"
         " LEFT JOIN results r USING (trial_id) WHERE t.run_id=%s ORDER BY t.task_id, t.seed",
         (run_id,),
     ).fetchall()
+
+
+def _analysis_rows(rows: list[dict[str, Any]], budgets: dict[str, Any]) -> list[dict[str, Any]]:
+    # Unscored trials share the run's scorer environment for pairing.
+    environment = next(
+        (
+            f"{p['scorer_image']}|{p['scorer_runner_hash']}"
+            for p in (r["provenance"] for r in rows)
+            if p and p.get("scorer_image")
+        ),
+        "unscored",
+    )
+    return [
+        {
+            "task_hash": r["task_hash"],
+            "seed": r["seed"],
+            "trial_id": r["trial_id"],
+            "status": "pending" if r["status"] in ("queued", "running") else r["status"],
+            "resolved": r["resolved"]
+            if r["status"] == "completed" or r["resolved"] is False
+            else None,
+            "cost_usd": r["cost_micro"] / 1e6 if r["cost_micro"] is not None else None,
+            "environment": environment,
+            "budgets": budgets,
+        }
+        for r in rows
+    ]
+
+
+def result_rows(conn: Conn, run_id: str) -> list[dict[str, Any]]:
+    """Canonical pg-result-row/1 input used by the analysis package."""
+    return _analysis_rows(_result_records(conn, run_id), run_view(conn, run_id)["spec"]["budgets"])
+
+
+def results_export(conn: Conn, run_id: str) -> dict[str, Any]:
+    """Export trial details and the canonical inputs used for comparison."""
+    run = run_view(conn, run_id)
+    rows = _result_records(conn, run_id)
+    analysis_rows = _analysis_rows(rows, run["spec"]["budgets"])
     out = []
     for r in rows:
         prov = r.pop("provenance") or {}
@@ -230,6 +267,7 @@ def results_export(conn: Conn, run_id: str) -> dict[str, Any]:
         "schema_version": 1,
         "run": run,
         "results": out,
+        "analysis_rows": analysis_rows,
         "summary": {
             "agent_side_trials": len(agent),
             "resolved": sum(1 for r in agent if r["resolved"]),
