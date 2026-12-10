@@ -27,7 +27,7 @@ short narrative. Historical notes are at the end and are superseded by everythin
 * `uv run pytest -q` (default: no PostgreSQL or `PG_DOCKER_TESTS` opt-ins; **but the Anvil smoke runs automatically whenever a local `pg-anvil-adapter:local` image exists**, so the result depends on this machine's Docker state): **700 passed, 107 skipped, 1 failed.** The
   failure was `test_anvil_adapter.py::test_real_anvil_in_real_sandbox_gives_valid_unresolved_result`, a
   Docker `launch_failed` (exit 125) during the full run; the same test passed when re-run alone. It needs the
-  locally built Anvil image and is not part of CI. This is **not a clean pass**: the cause is under investigation (see the follow-up in the release audit); do not read it as passing.
+  locally built Anvil image and is not part of CI. This is **not a clean pass**: root cause reproduced: fixed container names `pg-anvil-smoke-N` collide (`docker run` exit 125, name conflict) when another session shares the Docker engine; the test-only fix is PR #22 (unique names, unmerged).
 * The skipped tests are the PostgreSQL (`PG_PLATFORM_TESTS`) and Docker (`PG_DOCKER_TESTS`) suites. They are
   **not re-run by this docs update**; their last recorded results are the CI jobs `container-controls` and
   `platform-runtime` on the merged PRs (green at each merge head). Run them with the commands in the README.

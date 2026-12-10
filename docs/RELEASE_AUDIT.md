@@ -150,7 +150,7 @@ F12, F13, F14, F17, F18, F19, F21, F24; **A** none. Several V rows are scoped as
 
 | Command | Result in this audit |
 |---|---|
-| `uv run pytest -q` on `main` 92c7ff8 (PG/Docker opt-ins off, but the Anvil smoke auto-runs when `pg-anvil-adapter:local` exists) | **700 passed, 107 skipped, 1 failed** (Anvil smoke: Docker `launch_failed`, exit 125, inside the full run; passed alone; later full runs passed; **cause under investigation, not a clean pass**; needs a locally built image, not in CI) |
+| `uv run pytest -q` on `main` 92c7ff8 (PG/Docker opt-ins off, but the Anvil smoke auto-runs when `pg-anvil-adapter:local` exists) | **700 passed, 107 skipped, 1 failed** (Anvil smoke: Docker `launch_failed`, exit 125, inside the full run; passed alone; later full runs passed; **not a clean pass; cause reproduced as a shared-engine container-name conflict, fix in PR #22 (unmerged)**; needs a locally built image, not in CI) |
 | `docker compose --env-file .env.example config` | parses; stack **not started** (avoided duplicating shared services) |
 | `PG_PLATFORM_TESTS=1`, `PG_DOCKER_TESTS=1` suites, `node --test "dashboard/tests/*.test.mjs"` | **not re-run here**; last evidence: CI `container-controls`, `platform-runtime`, `dashboard-tests` green at each merged PR head |
 | Live demo, client-CLI live flow, Anvil smoke | run earlier by their PR authors on hand-started stacks (see `docs/CLIENT_CLI.md`, `adapters/anvil/README.md`); not repeated |
