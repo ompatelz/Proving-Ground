@@ -9,6 +9,7 @@ inputs:
   inconclusive: { description: "What an inconclusive verdict does to the job: fail or neutral.", default: "fail" }
   post-comment: { description: "Set to true to post or update a pull request comment.", default: "false" }
   github-token: { description: "Token with pull-requests write permission. Required only to post.", default: "" }
+  allow-synthetic-summary: { description: "true renders the job summary for synthetic or demo verdicts, clearly labelled as sample data. Summary only: posting a comment still refuses synthetic data. Default false.", default: "false" }
   dashboard-url: { description: "https URL of the dashboard, for evidence links.", default: "" }
 outputs:
   verdict: { description: "pass, fail or inconclusive.", value: "${{ steps.run.outputs.verdict }}" }
@@ -30,10 +31,16 @@ runs:
         PG_POST_COMMENT: ${{ inputs.post-comment }}
         GITHUB_TOKEN_INPUT: ${{ inputs.github-token }}
         PG_DASHBOARD: ${{ inputs.dashboard-url }}
+        PG_ALLOW_SYNTHETIC_SUMMARY: ${{ inputs.allow-synthetic-summary }}
       run: |
         set -euo pipefail
         echo "::add-mask::$PG_API_TOKEN"
         [ -z "$GITHUB_TOKEN_INPUT" ] || echo "::add-mask::$GITHUB_TOKEN_INPUT"
+        case "$PG_ALLOW_SYNTHETIC_SUMMARY" in
+          true) render_flags=(--allow-synthetic) ;;
+          false) render_flags=() ;;
+          *) echo "::error::allow-synthetic-summary must be true or false"; exit 3 ;;
+        esac
         pg="$GITHUB_ACTION_PATH/pg_action.py"
         out="$RUNNER_TEMP/pg-verdict.json"
         echo "base_key=$(python3 "$pg" identity --spec "$PG_SPEC" --side base)" >> "$GITHUB_OUTPUT"
@@ -49,7 +56,7 @@ runs:
           python3 "$pg" post --verdict "$out" --dashboard-url "$PG_DASHBOARD"
         fi
         set +e
-        python3 "$pg" render --verdict "$out" --dashboard-url "$PG_DASHBOARD" --inconclusive "$PG_INCONCLUSIVE" --out "$RUNNER_TEMP/pg-summary.md" > /dev/null
+        python3 "$pg" render --verdict "$out" --dashboard-url "$PG_DASHBOARD" --inconclusive "$PG_INCONCLUSIVE" "${render_flags[@]}" --out "$RUNNER_TEMP/pg-summary.md" > /dev/null
         code=$?
         set -e
         [ ! -f "$RUNNER_TEMP/pg-summary.md" ] || cat "$RUNNER_TEMP/pg-summary.md" >> "$GITHUB_STEP_SUMMARY"

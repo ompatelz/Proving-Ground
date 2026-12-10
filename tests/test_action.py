@@ -337,3 +337,31 @@ def test_malformed_spec_is_a_clean_error(mutate):
 def test_non_object_spec_is_a_clean_error(spec):
     with pytest.raises(pg.ActionError):
         pg.cache_identity(spec, "base")
+
+
+def test_cli_render_refuses_synthetic_unless_summary_opt_in(tmp_path, capsys):
+    verdict = str(ROOT / "fixtures" / "verdict-inconclusive.json")
+    assert pg.main(["render", "--verdict", verdict, "--out", str(tmp_path / "no.md")]) == 3
+    assert not (tmp_path / "no.md").exists()
+    out = tmp_path / "yes.md"
+    assert pg.main(["render", "--verdict", verdict, "--allow-synthetic", "--out", str(out)]) == 2
+    md = out.read_text()
+    assert "Sample data from a fixture, not an evaluation result" in md and "Inconclusive" in md
+    assert (
+        pg.main(["render", "--verdict", verdict, "--allow-synthetic", "--inconclusive", "neutral"])
+        == 0
+    )
+
+
+def test_comment_post_still_refuses_synthetic_data(monkeypatch):
+    # The summary-only opt-in must never reach comment posting: `post` has no allow-synthetic path.
+    monkeypatch.setattr(pg, "post_comment", lambda *a, **k: pytest.fail("posted synthetic data"))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_TOKEN_INPUT", "tok")
+    monkeypatch.setenv("PG_POST_COMMENT", "true")
+    event = ROOT / "fixtures" / "spec.json"  # any readable JSON; check_event is bypassed below
+    monkeypatch.setattr(pg, "check_event", lambda *a, **k: "ok")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    argv = ["post", "--pr-number", "7", "--verdict", str(ROOT / "fixtures" / "verdict-pass.json")]
+    assert pg.main(argv) == 3
