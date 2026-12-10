@@ -61,7 +61,8 @@ def pg_admin_url() -> Iterator[str]:
             raise RuntimeError("postgres did not become ready")
         yield url
     finally:
-        subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+        # -v: also remove this container's anonymous data volume (plain rm -f leaks it)
+        subprocess.run(["docker", "rm", "-fv", name], capture_output=True, check=False)
 
 
 @pytest.fixture
