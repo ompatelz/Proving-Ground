@@ -34,7 +34,8 @@ td.fixed { background: var(--pass-bg); } td.broke { background: var(--fail-bg); 
 .s-running, .s-queued { border-color: var(--accent); }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 16px 0; }
 .facts div { background: var(--panel); border: 1px solid var(--line); padding: 10px 12px; border-radius: 6px; }
-.facts dt { color: var(--mute); font-size: .8rem; } .facts dd { margin: 2px 0 0; font-weight: 650; }
+.facts div { min-width: 0; }
+.facts dt { color: var(--mute); font-size: .8rem; } .facts dd { margin: 2px 0 0; font-weight: 650; overflow-wrap: anywhere; }
 .seed { display: inline-block; width: 28px; text-align: center; border: 1px solid var(--line); border-radius: 4px; margin-right: 4px; text-decoration: none; font-weight: 700; }
 .o-yes { color: var(--pass); background: var(--pass-bg); } .o-no { color: var(--fail); background: var(--fail-bg); } .o-running, .o-infra_failed { color: var(--unsure); background: var(--unsure-bg); }
 .verdict { border: 2px solid; border-radius: 8px; padding: 12px 16px; margin: 16px 0; } .verdict p, .verdict ul { margin: 4px 0; }
