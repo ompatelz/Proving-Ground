@@ -57,6 +57,10 @@ def main(out: Path) -> None:
         "n_pairs": 8,
         "run_count": len(runs),
     }
+    if spec_out := os.environ.get(
+        "PG_SMOKE_SPEC_OUT"
+    ):  # lets a later step drive the composite action
+        Path(spec_out).write_text(json.dumps(first["spec"]), encoding="utf-8")
     text = json.dumps(evidence, indent=2)
     for secret in (WRITE, READ):
         assert secret not in text, "authorization value leaked into evidence"

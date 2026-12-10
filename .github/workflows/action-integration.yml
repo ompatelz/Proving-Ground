@@ -45,18 +45,56 @@ jobs:
             echo "::add-mask::$value"
             echo "$name=$value" >> "$GITHUB_ENV"
           done
+      - name: Runner-only TLS certificate (valid 1 day, localhost, private key stays in runner temp)
+        run: |
+          mkdir -p "$RUNNER_TEMP/tls"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1             -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"             -keyout "$RUNNER_TEMP/tls/key.pem" -out "$RUNNER_TEMP/tls/cert.pem"
+          chmod 600 "$RUNNER_TEMP/tls/key.pem"
       - name: Migrate, start API and worker
         run: |
           mkdir -p "$RUNNER_TEMP/pg"
           uv run proving-ground migrate
           nohup uv run proving-ground serve --port 8123 > "$RUNNER_TEMP/pg/api.log" 2>&1 &
+          # same app and database behind a loopback TLS port, so the composite's https check stays on
+          nohup uv run python -m uvicorn proving_ground.api:app_from_env --factory --host 127.0.0.1 --port 8443             --ssl-keyfile "$RUNNER_TEMP/tls/key.pem" --ssl-certfile "$RUNNER_TEMP/tls/cert.pem" > "$RUNNER_TEMP/pg/tls-api.log" 2>&1 &
           nohup uv run proving-ground worker --slots 4 > "$RUNNER_TEMP/pg/worker.log" 2>&1 &
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8123/healthz && exit 0; sleep 1; done
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8123/healthz && curl -fsS --cacert "$RUNNER_TEMP/tls/cert.pem" https://localhost:8443/healthz && exit 0
+            sleep 1
+          done
           echo "API did not become healthy"; tail -n 50 "$RUNNER_TEMP/pg/api.log"; exit 1
         timeout-minutes: 3
       - name: Two action invocations, base reuse, stored comparison
+        env:
+          PG_SMOKE_SPEC_OUT: ${{ runner.temp }}/pg/spec.json
         run: uv run python tests/live/ci_action_smoke.py "$RUNNER_TEMP/pg/evidence.json"
         timeout-minutes: 8
+      - name: Composite action over runner-only TLS (certificate verification stays on)
+        id: gate
+        # The composite refuses to render synthetic data (no allow-synthetic input), so it exits 3 after
+        # evaluating; that refusal is asserted below rather than bypassed.
+        continue-on-error: true
+        uses: ./action
+        env:
+          SSL_CERT_FILE: ${{ runner.temp }}/tls/cert.pem
+        with:
+          spec: ${{ runner.temp }}/pg/spec.json
+          api-url: https://localhost:8443
+          api-token: ${{ env.PG_API_TOKEN }}
+          policy-id: live-noninferiority
+          timeout-s: '300'
+          inconclusive: neutral
+          post-comment: 'false'
+      - name: Check composite outputs, verdict file and synthetic-render refusal
+        env:
+          SPEC: ${{ runner.temp }}/pg/spec.json
+          OUT_VERDICT: ${{ steps.gate.outputs.verdict }}
+          OUT_KEY: ${{ steps.gate.outputs.base-cache-key }}
+          OUT_VERDICT_FILE: ${{ steps.gate.outputs.verdict-file }}
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+          SUMMARY: ${{ runner.temp }}/pg-summary.md
+        run: uv run python tests/live/ci_composite_check.py "$RUNNER_TEMP/pg/evidence.json" "$RUNNER_TEMP/pg/composite-evidence.json"
+        timeout-minutes: 2
       - name: Opt-in live endpoint checks
         run: uv run pytest tests/live/test_live.py -q
         timeout-minutes: 8
@@ -69,6 +107,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: action-integration-evidence
-          path: ${{ runner.temp }}/pg/evidence.json
+          path: |
+            ${{ runner.temp }}/pg/evidence.json
+            ${{ runner.temp }}/pg/composite-evidence.json
           if-no-files-found: ignore
           retention-days: 7
