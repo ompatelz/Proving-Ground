@@ -71,6 +71,9 @@ jobs:
         timeout-minutes: 8
       - name: Composite action over runner-only TLS (certificate verification stays on)
         id: gate
+        # The composite refuses to render synthetic data (no allow-synthetic input), so it exits 3 after
+        # evaluating; that refusal is asserted below rather than bypassed.
+        continue-on-error: true
         uses: ./action
         env:
           SSL_CERT_FILE: ${{ runner.temp }}/tls/cert.pem
@@ -82,12 +85,13 @@ jobs:
           timeout-s: '300'
           inconclusive: neutral
           post-comment: 'false'
-      - name: Check composite outputs, verdict file and summary
+      - name: Check composite outputs, verdict file and synthetic-render refusal
         env:
           SPEC: ${{ runner.temp }}/pg/spec.json
           OUT_VERDICT: ${{ steps.gate.outputs.verdict }}
           OUT_KEY: ${{ steps.gate.outputs.base-cache-key }}
           OUT_VERDICT_FILE: ${{ steps.gate.outputs.verdict-file }}
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
           SUMMARY: ${{ runner.temp }}/pg-summary.md
         run: uv run python tests/live/ci_composite_check.py "$RUNNER_TEMP/pg/evidence.json" "$RUNNER_TEMP/pg/composite-evidence.json"
         timeout-minutes: 2
