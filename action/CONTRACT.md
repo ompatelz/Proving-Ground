@@ -35,7 +35,7 @@ so a stale result cannot be reused under a moved tag.
 
 ## Verdict body
 `{schema_version:1, verdict: pass|fail|inconclusive, reasons[], policy{id,version,thresholds}, estimate{diff,low,high,level}, n_pairs, mde{value,assumptions}, cost{delta_per_resolved_usd}, flips[{task_id,direction}], comparison_id, synthetic?}`.
-Unknown verdicts or a missing estimate are errors, never a pass. `synthetic: true` bodies are refused unless `--allow-synthetic`.
+Unknown verdicts or a missing estimate are errors, never a pass. `synthetic: true` bodies are refused unless `--allow-synthetic`; the composite exposes that only for the job summary as `allow-synthetic-summary` (default false), and `post` never accepts it.
 
 ## Exit codes
 `pass` 0, `fail` 1, `inconclusive` 2 (0 with `inconclusive: neutral`), error 3. Fork pull requests are skipped with a notice (verdict `skipped`).

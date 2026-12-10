@@ -12,6 +12,7 @@ the job on a regression. Contract and cache rules: [CONTRACT.md](CONTRACT.md).
 - Inputs reach the script as environment variables, never spliced into shell text. Tokens are masked.
 - Posting a comment is off by default. It needs `post-comment: true`, an explicit `github-token` and a same-repo
   `pull_request`, or a separate `workflow_run` workflow (below). Comment text from data is stripped of HTML, links and mentions.
+- Synthetic or demo verdicts (`synthetic: true`) are refused by default: the step exits 3 after evaluating and writes no summary. `allow-synthetic-summary: true` (default `false`; only `true`/`false` are accepted) renders the **job summary only**, still labelled "Sample data from a fixture, not an evaluation result". It does not change the verdict, the gate or the exit-code rule, and never clears the synthetic metadata. Posting a comment still refuses synthetic data even when it is set.
 - Give the workflow `permissions: contents: read` and add `pull-requests: write` only where the comment is posted.
 
 ## Use

@@ -71,8 +71,8 @@ jobs:
         timeout-minutes: 8
       - name: Composite action over runner-only TLS (certificate verification stays on)
         id: gate
-        # The composite refuses to render synthetic data (no allow-synthetic input), so it exits 3 after
-        # evaluating; that refusal is asserted below rather than bypassed.
+        # Default behaviour: the composite refuses to render synthetic data, so it exits 3 after
+        # evaluating; that refusal is asserted below. The opted-in call follows.
         continue-on-error: true
         uses: ./action
         env:
@@ -95,6 +95,32 @@ jobs:
           SUMMARY: ${{ runner.temp }}/pg-summary.md
         run: uv run python tests/live/ci_composite_check.py "$RUNNER_TEMP/pg/evidence.json" "$RUNNER_TEMP/pg/composite-evidence.json"
         timeout-minutes: 2
+      - name: Composite with allow-synthetic-summary (same invocation; must succeed)
+        id: gate_summary
+        uses: ./action
+        env:
+          SSL_CERT_FILE: ${{ runner.temp }}/tls/cert.pem
+        with:
+          spec: ${{ runner.temp }}/pg/spec.json
+          api-url: https://localhost:8443
+          api-token: ${{ env.PG_API_TOKEN }}
+          policy-id: live-noninferiority
+          timeout-s: '300'
+          inconclusive: neutral
+          post-comment: 'false'
+          allow-synthetic-summary: 'true'
+          dashboard-url: https://localhost:8443
+      - name: Check opted-in outputs, summary label, idempotent candidate reuse
+        env:
+          SPEC: ${{ runner.temp }}/pg/spec.json
+          OUT_VERDICT: ${{ steps.gate_summary.outputs.verdict }}
+          OUT_KEY: ${{ steps.gate_summary.outputs.base-cache-key }}
+          OUT_VERDICT_FILE: ${{ steps.gate_summary.outputs.verdict-file }}
+          GATE_OUTCOME: ${{ steps.gate_summary.outcome }}
+          SUMMARY: ${{ runner.temp }}/pg-summary.md
+          DASHBOARD: https://localhost:8443
+        run: uv run python tests/live/ci_composite_check.py "$RUNNER_TEMP/pg/evidence.json" "$RUNNER_TEMP/pg/composite-optin-evidence.json" "$RUNNER_TEMP/pg/composite-evidence.json"
+        timeout-minutes: 2
       - name: Opt-in live endpoint checks
         run: uv run pytest tests/live/test_live.py -q
         timeout-minutes: 8
@@ -110,5 +136,6 @@ jobs:
           path: |
             ${{ runner.temp }}/pg/evidence.json
             ${{ runner.temp }}/pg/composite-evidence.json
+            ${{ runner.temp }}/pg/composite-optin-evidence.json
           if-no-files-found: ignore
           retention-days: 7
