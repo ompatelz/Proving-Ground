@@ -5,36 +5,59 @@ compares agent versions on the same tasks with paired statistics and a versioned
 
 ## Status (read first)
 
-Audited at `main` **24b34ca** on 2026-12-09. The platform *machinery* is built and verified on
-**synthetic harness data**: PostgreSQL queue with leases, sandboxed agent execution, a budget
-proxy, paired statistics, a gate, a dashboard, a GitHub Action, a management CLI, artifact retention
-and failure annotations. **Nothing here is a measured result about a real agent.** There is no real
-agent benchmark, no public-benchmark run, no human-labelled agreement figure, no real provider call
-and no real GitHub pull-request gate run. Do not quote any of those.
+Final audit 2026-12-10 at `main` **6871d8c** (test evidence on 5955ad4). The platform *machinery* is built and
+verified end to end on **synthetic harness data**. **Nothing here is a measured result about a real agent.** There
+is no real-agent benchmark, no public-benchmark run, no human-labelled agreement figure, no real provider call and
+no real pull-request gate comment; do not quote any of those. The project is **not claimed complete**: ten
+requirements are partial (F4, F5, F6, F7, F9, F12, F13, F17, F18, F19). The source of truth is the
+[release audit](docs/RELEASE_AUDIT.md); the short narrative is [PROJECT_STATUS](docs/PROJECT_STATUS.md).
+
+Three things are never mixed: **implemented** (code plus a passing test or command), **measured outcome** (a
+number about a real agent or dataset; none exists) and **unavailable external dependency** (a paid provider key,
+the public dataset and its terms review, human labellers, Anvil with a model).
 
 | Area | State | Where |
 |---|---|---|
 | Scorer + SQLite evidence store, controls CLI | implemented, verified (synthetic suite) | `scorer.py`, `store.py`, `cli.py`, `tests/test_controls.py` |
 | PostgreSQL platform: API, leases, host worker, sandbox, budget proxy | implemented, verified (synthetic) | `api.py`, `leases.py`, `worker.py`, `sandbox.py`, `proxy.py`, `docs/PLATFORM.md` |
+| Image-bound task execution: hidden-test scoring, F2P/P2P rule, gold/empty controls, bounded scorer limits | implemented; run live on a **locally built synthetic repo image** only; no real repo image or log-parser scorer | `bound_exec.py`, `agent_runtime/bound_runner.py`, `binding.py` |
 | Paired statistics, MDE, failure taxonomy, gate | implemented, simulation-validated | `analysis/`, `docs/STATS.md` |
-| Suite importers (custom, SWE-bench file) and execution binding | implemented; **imported tasks cannot run yet** | `importers/`, `binding.py`, `docs/IMPORTERS.md` |
-| Review dashboard and gate action | implemented; action never run in a real workflow | `dashboard/`, `action/` |
-| Management CLI | implemented | `client_cli.py`, `docs/CLIENT_CLI.md` |
-| Artifact quotas, retention, tombstones | implemented | `artifact_lifecycle.py`, `docs/ARTIFACTS.md` |
-| Failure annotations and calibration | implemented; **no human labels exist** | `annotations.py`, `docs/ANNOTATIONS.md` |
+| Suite importers (custom, SWE-bench file) | implemented; no real dataset acquired | `importers/`, `docs/IMPORTERS.md` |
+| Review dashboard | implemented; live desktop check on synthetic data; **390 px mobile not verified** | `dashboard/` |
+| Gate action | implemented; ran on a real GitHub runner (synthetic data, runner-local API); no real PR comment | `action/`, `.github/workflows/action-integration.yml` |
+| Management CLI, artifact quotas/retention, failure annotations | implemented; **no human labels exist** | `client_cli.py`, `artifact_lifecycle.py`, `annotations.py` |
+| Queue-only benchmark | measured on one laptop, **queue only, not agent throughput** | `tools/benchmark_queue.py`, `docs/BENCHMARKS.md` |
 | Anvil adapter | **local-only, mock mode** smoke (no model, cannot edit) | `adapters/anvil/` |
 
-**Pending, not merged:** PR #18 (`ompatelz/pg-bound-exec`: run image-bound imported tasks, scorer
-hardening for unbounded log/disk/exit/image identity; under scorer review) and a queue-only synthetic
-1000-trial load tool with a clean Compose smoke (independent of bound execution). Until they land and the final gates pass, the project is **not complete**: see the
-requirement-by-requirement [release audit](docs/RELEASE_AUDIT.md), which is the source of truth for
-what is verified, partial or absent.
+Real limitations that remain true: scored code shares a container with the scoring command (cooperative threat
+model only); agents submit **full-file replacements** (they see at most 2000 text files / 8 MB of a repo); a real
+benchmark needs a log-parser scorer that writes `PG_CASES`; static bearer tokens; a host-run worker; claims can
+return empty while work is queued (`SKIP LOCKED`).
+
+## Prerequisites (beginner checklist, do these once)
+
+You need four tools and about 10 GB of free disk. No paid provider, API key or account is needed: the default
+provider replays a recorded **cassette**, so spend is zero by construction.
+
+| Tool | Why | Install (Windows PowerShell) | Check |
+|---|---|---|---|
+| Git | get the code | `winget install Git.Git` | `git --version` |
+| uv (Python manager) | installs Python 3.12 and the locked dependencies | `winget install astral-sh.uv` | `uv --version` |
+| Docker Desktop (Linux containers) | sandboxes, PostgreSQL, scorer | `winget install Docker.DockerDesktop`, then start it | `docker info` prints a Server section |
+| Node 22 or newer (dashboard tests only) | `node --test` | `winget install OpenJS.NodeJS.LTS` | `node --version` |
+
+Linux/macOS: use your package manager or the vendors' installers; every command below works with `export` in place of `$env:`.
+New to the concepts (queues, leases, paired statistics)? [docs/PREREQUISITES.md](docs/PREREQUISITES.md) is a learning plan.
+
+Ordered path: **(1)** clone and install, **(2)** run the local checks, **(3)** start the Compose platform,
+**(4)** start the host worker, **(5)** run the synthetic demo, **(6)** use the CLI, **(7)** open the dashboard,
+**(8)** optionally run the full verification and the image-bound controls demo (9).
+
+```powershell
+git clone <your-fork-or-the-repo-url> Proving-Ground; cd Proving-Ground
+```
 
 ## Quickstart (Windows PowerShell; Linux/macOS: same commands, `export` instead of `$env:`)
-
-Prerequisites: [uv](https://docs.astral.sh/uv/), Docker with a **Linux engine**, Node 22 (only for dashboard
-tests). No paid provider, API key or account is needed: the default provider is a recorded
-**cassette** replay, so spend is zero by construction.
 
 ### 1. Install and check the repository
 
@@ -120,18 +143,34 @@ uv run pytest -q
 node --test "dashboard/tests/*.test.mjs"
 ```
 
+### 9. Image-bound controls demo (synthetic)
+
+`tests/test_bound_exec.py` builds a tiny buggy repo image locally, binds a suite to it, runs the **gold and empty
+controls**, then scores a fixture agent and a tampering agent with hidden tests. Nothing is pulled but
+`python:3.12-slim`; no provider is called:
+
+```powershell
+$env:PG_DOCKER_TESTS = "1"; $env:PG_PLATFORM_TESTS = "1"
+uv run pytest tests/test_bound_exec.py -q
+```
+
+The queue-only benchmark (not agent throughput) is `tools/benchmark_queue.py`; see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
 Stop everything with `docker compose down` (add `-v` to delete the database volume).
 
 ## What the evidence is (and is not)
 
 * Synthetic suite and **mock/naive agents** only. A run's `synthetic` flag is carried through results
   and the dashboard/action refuse to present it as real.
-* CI (`.github/workflows/checks.yml`: `quality` on Ubuntu and Windows, `container-controls`,
-  `platform-runtime`; `dashboard-tests.yml`) runs on every PR; see the audit for the exact tests behind
+* CI (`checks.yml`: `quality` on Ubuntu and Windows, `container-controls`, `platform-runtime`; `dashboard-tests.yml`;
+  `action-integration.yml`: the gate action on a real GitHub runner with an ephemeral PostgreSQL and runner-only HTTPS)
+  runs on every PR; see the audit for the exact tests behind
   each requirement and `docs/STATS.md` for the statistical simulation tables (simulation, not agent data).
 * Run artifacts you can inspect: `artifacts/controls.json`, `artifacts/platform-demo.json` (git-ignored
   defaults), `dashboard/tests/captured/` (real API responses from the synthetic harness), and
   `adapters/anvil/README.md` (the one local mock-Anvil run).
+* Final local evidence (counts, the live image-bound run, the dashboard pass) is tabulated in
+  [RELEASE_AUDIT](docs/RELEASE_AUDIT.md#commands-and-what-was-actually-run); it is one machine's observation.
 * **Anvil** (merged #16) is a local optional adapter: the real Anvil CLI in its default scripted mock mode
   inside the platform sandbox. It cannot edit files, calls no model and always yields an empty, unresolved
   patch. It proves the adapter boundary only; Anvil has no license file, so the image is never published.
@@ -141,8 +180,9 @@ Stop everything with `docker compose down` (add `-v` to delete the database volu
 * **Supported: cooperative or buggy agents and inputs.** Agent containers are non-root, read-only, no
   capabilities, CPU/memory/PID/tmpfs capped, no host mounts, no network except the budget proxy, and hold only
   a short-lived trial credential. Infrastructure failures never count against an agent.
-* **Not supported: hostile submissions.** Scored code shares a process with the unittest runner and can
-  forge results. Public wording must say "reliable for cooperative agents".
+* **Not supported: hostile submissions.** Scored code shares a container (and, for unittest runs, a process) with the
+  scoring command and can forge the case report; hidden tests are restored after a submission, which stops
+  accidental tampering, not an adversary. Public wording must say "reliable for cooperative agents".
 * **Bound assumptions:** images and scorers are trusted inputs you register; a task is only as reproducible as
   its image digest and scorer. Imported-suite hashes prove consistency, not authorship: the write token is
   the trust anchor. Auth is static read/write bearer tokens (no rotation, no per-user identity).
@@ -160,9 +200,9 @@ Stop everything with `docker compose down` (add `-v` to delete the database volu
 
 ## Documentation map
 
-[Release audit (F1-F25, gates, plan)](docs/RELEASE_AUDIT.md) · [Project status](docs/PROJECT_STATUS.md) ·
+[Release audit (F1-F25, gates, remaining work)](docs/RELEASE_AUDIT.md) · [Project status](docs/PROJECT_STATUS.md) ·
 [Requirements](docs/REQUIREMENTS.md) · [Platform](docs/PLATFORM.md) · [Adapters](docs/ADAPTERS.md) ·
-[Statistics](docs/STATS.md) · [Importers](docs/IMPORTERS.md) · [Client CLI](docs/CLIENT_CLI.md) ·
+[Statistics](docs/STATS.md) · [Benchmarks](docs/BENCHMARKS.md) · [Importers](docs/IMPORTERS.md) · [Client CLI](docs/CLIENT_CLI.md) ·
 [Artifacts](docs/ARTIFACTS.md) · [Annotations](docs/ANNOTATIONS.md) · [Dashboard](dashboard/README.md) ·
 [Action](action/README.md) · [Anvil adapter](adapters/anvil/README.md) · [Context](docs/PROJECT_CONTEXT.md) ·
 [Roadmap](docs/ROADMAP.md) · [Portfolio and evidence rules](docs/PORTFOLIO.md) · [Contributing](CONTRIBUTING.md)
