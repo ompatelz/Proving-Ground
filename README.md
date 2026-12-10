@@ -5,7 +5,7 @@ compares agent versions on the same tasks with paired statistics and a versioned
 
 ## Status (read first)
 
-Audited at `main` **92c7ff8** on 2026-12-09. The platform *machinery* is built and verified on
+Audited at `main` **24b34ca** on 2026-12-09. The platform *machinery* is built and verified on
 **synthetic harness data**: PostgreSQL queue with leases, sandboxed agent execution, a budget
 proxy, paired statistics, a gate, a dashboard, a GitHub Action, a management CLI, artifact retention
 and failure annotations. **Nothing here is a measured result about a real agent.** There is no real
@@ -41,7 +41,7 @@ tests). No paid provider, API key or account is needed: the default provider is 
 ```powershell
 uv sync --locked --python 3.12
 uv run ruff check .; uv run ruff format --check .; uv run mypy src
-uv run pytest -q                      # database/Docker tests are skipped unless enabled (step 8)
+uv run pytest -q                      # PostgreSQL/Docker suites skip unless enabled (step 8); the Anvil smoke runs automatically if a local pg-anvil-adapter:local image exists
 ```
 
 ### 2. Local controls (no database): do the scorer's gold/empty/bad controls behave?

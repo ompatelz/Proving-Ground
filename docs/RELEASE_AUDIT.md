@@ -1,6 +1,6 @@
 # Release audit: requirements F1-F25 against the code
 
-Re-audited **2026-12-09** against `origin/main` **92c7ff8** (first audit: 1e74d6b, PR #12). This file does not
+Re-audited **2026-12-09** against `origin/main` **24b34ca** (first audit: 1e74d6b, PR #12). This file does not
 change or remove any requirement in `docs/REQUIREMENTS.md`. It records what exists, how it was checked and
 what is missing. **It is not a completion claim: the project is not complete until the final gates pass.**
 
@@ -8,10 +8,10 @@ what is missing. **It is not a completion claim: the project is not complete unt
 
 | Tag | Ref | Commit | Notes |
 |---|---|---|---|
-| **[M]** | `origin/main` | `92c7ff8` | includes #8 analysis, #9 importers, #10 dashboard/action, #11 platform, #13 client CLI, #14 artifacts, #15 binding/controls/flakiness, #16 Anvil adapter, #17 annotations |
+| **[M]** | `origin/main` | `24b34ca` | includes #8 analysis, #9 importers, #10 dashboard/action, #11 platform, #13 client CLI, #14 artifacts, #15 binding/controls/flakiness, #16 Anvil adapter, #17 annotations |
 | pending | PR #18 `ompatelz/pg-bound-exec` | `0785a59` | executes image-bound imported tasks; **under scorer review; reviewer-requested fixes (unbounded log output, disk use, exit-code handling, image identity) not merged. Not audited here: nothing in it is counted below.** |
 | pending | queue-benchmark worker | none | queue-only synthetic 1000-trial load tool (registry/lease/complete) plus clean Compose smoke; independent of #18; not a bound benchmark |
-| not audited | PR #19 `fix/reproducible-results-export` | `488eeef` | another contributor's open work (F21); untouched |
+| [M] | PR #19 (merged 24b34ca) | `c0e35a7` | recompute-from-export path (F21); also #22 Anvil smoke unique names (420ee8b) |
 
 After #18 merges and its scorer fixes land, rows F2, F4, F5, F8 (scorer limits), F9, F14 and the gates must be
 re-audited; the list of pending edits is at the end of this file.
@@ -29,7 +29,7 @@ Two kinds of "done" are never mixed:
   kappa). **None exists, and none may be written into a README, résumé line or report until it is measured
   and its artifacts are retained.** A V below never implies a measured outcome.
 
-## What changed since the first audit (1e74d6b -> 92c7ff8)
+## What changed since the first audit (1e74d6b -> 24b34ca)
 
 Platform, dashboard, action (#11, #10); client CLI (#13); artifact lifecycle (#14); suite binding, controls
 attestation, flakiness endpoint (#15); Anvil mock adapter (#16); failure annotations (#17). Net effect on
@@ -60,7 +60,7 @@ partial. No gate moved to "met" beyond the synthetic scope.
 | F18 | Cost, latency, tokens, failures, retries, flakiness | `registry.run_view` summary; `GET /v1/runs/{id}/flakiness` (`consistency_summary`, p50/p95 latency); trial `analysis_tags` | `test_api.py` flakiness case (200, 404, 422); dashboard seed-consistency | **P** | Flakiness is seed-consistency only: no scorer-rerun flake detection; tags are status-derived (traces have no tool events). Cost figures depend on the declared pricing table (synthetic: mock). |
 | F19 | Human labels and heuristic tags; classifier reports version and calibration vs human labels | `annotations.py` (append-only labelsets, annotations, calibrations), `annotations_api.py`; `analysis/failures.py`; `views.failure_tags` | `test_annotations.py` (11, real PostgreSQL, fabricated fixture labels) | **P** | Mechanics are implemented and tested. **No human labels exist, so no agreement figure may be claimed** (`agreement_claim_allowed` needs a non-synthetic human reference, non-synthetic trials, at least 50 labels). No judge, no automatic heuristic labelling of platform trials; labeler identity is owner-attested (`provenance_verified: false`). |
 | F20 | Versioned gate; pass/fail/inconclusive with thresholds and reasons | `analysis/gate.py`; `POST /v1/policies`, `/v1/gates/check` | `test_analysis_gate.py` (14); `test_api.py::test_action_flow_comparison_and_gate` | **V** | None. |
-| F21 | Aggregates regenerable from task-level results and pinned analysis version | `views.results_export` (`GET /v1/runs/{id}/results`); stored comparison params and `analysis_version` | none dedicated on main | **P** | No test or command re-runs `compare` from exported rows and checks equality. PR #19 (open, not audited) targets this. |
+| F21 | Aggregates regenerable from task-level results and pinned analysis version | `views.results_export` (`GET /v1/runs/{id}/results`); stored comparison params and `analysis_version` | `tests/test_api.py` (export + recompute), `docs/PLATFORM.md` recompute section | **V** | Verified by the merged #19 tests on main 24b34ca; I did not independently re-derive them beyond the full-suite pass. |
 | F22 | CLI/API: create/list suites and agents, start/inspect runs, fetch trials/artifacts, comparisons, gates | `api.py` (all routes incl. list suites/agents/policies); `client_cli.py` (`proving-ground-client`) | `test_api.py`; `test_client_cli.py` (29); `tests/live/test_client_cli_live.py` against a real stack | **V** | The CLI does not download artifact bytes, stream events or call annotation/artifact-prune endpoints (API only). |
 | F23 | Review surface | `dashboard/` (runs, run, trial, comparison, consistency, cost-quality plot) | `dashboard/tests/*.test.mjs` (10), `test_dashboard_server.py` (67), earlier browser checks (desktop/390 px) | **V** | Cross-run hard-task view, search, export absent. Browser checks were not re-run for this audit. |
 | F24 | Reusable action: base vs candidate, paired evidence and gate; cache only immutable base results | `action/` | `test_action.py` (offline); `tests/live/test_live.py` against a real API (base reused, fresh candidate) | **P** | Never executed in a real GitHub workflow; comment posting never exercised against GitHub; `action.yml` not linted. |
@@ -150,9 +150,11 @@ F12, F13, F14, F17, F18, F19, F21, F24; **A** none. Several V rows are scoped as
 
 | Command | Result in this audit |
 |---|---|
-| `uv run pytest -q` on `main` 92c7ff8 (PG/Docker opt-ins off, but the Anvil smoke auto-runs when `pg-anvil-adapter:local` exists) | **700 passed, 107 skipped, 1 failed** (Anvil smoke: Docker `launch_failed`, exit 125, inside the full run; passed alone; later full runs passed; **not a clean pass; cause reproduced as a shared-engine container-name conflict, fix in PR #22 (unmerged)**; needs a locally built image, not in CI) |
+| `uv run pytest -q` on `main` 24b34ca (Anvil smoke auto-runs: image sha256:c02c87c10dec present) | **701 passed, 108 skipped, 0 failed** |
+| `PG_PLATFORM_TESTS=1 PG_DOCKER_TESTS=1 uv run pytest -q` on `main` 24b34ca | **791 passed, 18 skipped, 0 failed** (7m51s; skips: live-stack env unset, Windows symlinks, one inapplicable mutation) |
+| Earlier Anvil failure on 92c7ff8 | `launch_failed` exit 125 = container-name conflict on a shared engine; fixed by #22 (420ee8b), not by retries |
 | `docker compose --env-file .env.example config` | parses; stack **not started** (avoided duplicating shared services) |
-| `PG_PLATFORM_TESTS=1`, `PG_DOCKER_TESTS=1` suites, `node --test "dashboard/tests/*.test.mjs"` | **not re-run here**; last evidence: CI `container-controls`, `platform-runtime`, `dashboard-tests` green at each merged PR head |
+| `node --test "dashboard/tests/*.test.mjs"`, live API/action/dashboard flow, desktop/mobile browser checks | **not re-run here**; pending PR #18 integration; last evidence: CI `dashboard-tests` green at each merged PR head |
 | Live demo, client-CLI live flow, Anvil smoke | run earlier by their PR authors on hand-started stacks (see `docs/CLIENT_CLI.md`, `adapters/anvil/README.md`); not repeated |
 
 Run artifacts: `artifacts/controls.json`, `artifacts/platform-demo.json` (git-ignored defaults),

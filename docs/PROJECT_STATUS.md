@@ -1,6 +1,6 @@
 # Project status
 
-**Current state as of 2026-12-09, `main` 92c7ff8.** The platform machinery is implemented and verified
+**Current state as of 2026-12-09, `main` 24b34ca.** The platform machinery is implemented and verified
 on synthetic harness data. The project is **not complete**: imported-task execution (PR #18) is
 unmerged, real-agent and public-benchmark measurements do not exist, and the final gates have not
 passed. The requirement-by-requirement truth is [RELEASE_AUDIT.md](RELEASE_AUDIT.md); this file is the
@@ -22,15 +22,11 @@ short narrative. Historical notes are at the end and are superseded by everythin
 | #17 | Append-only failure annotations with gated calibration | `annotations.py`, `annotations_api.py` | `test_annotations.py` |
 | #12 | First release audit (superseded by this update) | `docs/RELEASE_AUDIT.md` | none |
 
-## Verification on `main` 92c7ff8 (this machine, Windows, Docker Desktop)
+## Verification on `main` 24b34ca (this machine, Windows, Docker Desktop)
 
-* `uv run pytest -q` (default: no PostgreSQL or `PG_DOCKER_TESTS` opt-ins; **but the Anvil smoke runs automatically whenever a local `pg-anvil-adapter:local` image exists**, so the result depends on this machine's Docker state): **700 passed, 107 skipped, 1 failed.** The
-  failure was `test_anvil_adapter.py::test_real_anvil_in_real_sandbox_gives_valid_unresolved_result`, a
-  Docker `launch_failed` (exit 125) during the full run; the same test passed when re-run alone. It needs the
-  locally built Anvil image and is not part of CI. This is **not a clean pass**: root cause reproduced: fixed container names `pg-anvil-smoke-N` collide (`docker run` exit 125, name conflict) when another session shares the Docker engine; the test-only fix is PR #22 (unique names, unmerged).
-* The skipped tests are the PostgreSQL (`PG_PLATFORM_TESTS`) and Docker (`PG_DOCKER_TESTS`) suites. They are
-  **not re-run by this docs update**; their last recorded results are the CI jobs `container-controls` and
-  `platform-runtime` on the merged PRs (green at each merge head). Run them with the commands in the README.
+* `uv run pytest -q` (default: no `PG_PLATFORM_TESTS` / `PG_DOCKER_TESTS`; the Anvil smoke runs automatically when a local `pg-anvil-adapter:local` image exists, so the result depends on this machine's Docker state): **701 passed, 108 skipped, 0 failed** (image sha256:c02c87c10dec, Docker Desktop 29.10.1, Windows).
+* `PG_PLATFORM_TESTS=1 PG_DOCKER_TESTS=1 uv run pytest -q` (own PostgreSQL container, real sandboxes): **791 passed, 18 skipped, 0 failed** in 7m51s. The 18 skips are the live-stack tests (`PG_LIVE_API` unset), Windows symlink-permission cases and one inapplicable fixture mutation.
+* History: on 92c7ff8 the default run once failed (`test_real_anvil_in_real_sandbox_gives_valid_unresolved_result`, `('launch_failed', 125, 0)`). Cause reproduced: fixed container names `pg-anvil-smoke-N` collided (`docker run` exit 125, name conflict) when another session shared the Docker engine. Fixed by test-only PR #22 (unique names, merged as 420ee8b); not masked by retries.
 * The Compose file parses (`docker compose --env-file .env.example config`); the stack was not started here to
   avoid duplicating shared services. The documented demo was last run against a hand-started stack
   (own PostgreSQL, API, worker) rather than Compose.
@@ -44,8 +40,7 @@ short narrative. Historical notes are at the end and are superseded by everythin
 * **Queue-benchmark worker (pending, independent of #18):** a queue-only synthetic 1000-trial load tool that
   drives the registry, lease and complete paths, plus a clean Compose smoke. It does not execute bound or
   public-benchmark tasks; the real bound benchmark (Gate D) stays absent.
-* PR #19 (reproducible export of stored comparison inputs, F21) is another contributor's open work and is
-  not audited here.
+* PR #19 (reproducible export of stored comparison inputs, F21) merged as 24b34ca; its recompute path is documented in `docs/PLATFORM.md` ("Recompute a comparison") and tested in `tests/test_api.py`.
 * **Measured outcomes (none exist):** a real agent run under a capped budget; a pinned public subset passing
   gold/empty controls; human-labelled failures and their agreement; a real pull-request gate comment.
 * Gaps in the platform itself: hostile-code resistance of the scorer, static tokens, no real provider call,
