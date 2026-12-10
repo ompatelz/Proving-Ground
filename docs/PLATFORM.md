@@ -204,6 +204,14 @@ action smoke import with `required` and run the real controls first; the fixture
 suites), so verified controls show the scorer separates the supplied gold from an empty submission,
 not that the gold is a correct fix.
 
+**MDE assumptions (F17).** A gate policy may declare `mde_assumptions` (`discordance` for single-seed
+designs; `task_concentration` and `effect_sd` for repeated-seed designs). They are part of the policy
+digest, so changing them is a new policy version, and `POST /v1/gates/check` computes the MDE from
+them and pins it in the stored check; responses label it with `mde.assumption_source`
+(`policy:<name>@<digest prefix>` or `comparison_request` for per-comparison `mde_assumptions`). A policy
+that declares none leaves the MDE `unavailable` ("assumption_required"): nothing is guessed or derived
+from the data. The numbers are only as good as the declared assumptions; there is no pilot-derived default.
+
 **Flakiness.** `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` and p50/p95
 latency; trial detail carries `analysis_tags` (status-derived; traces have no tool events yet).
 

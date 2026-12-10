@@ -13,6 +13,7 @@ from proving_ground.analysis.validity import MIN_TASKS_SINGLE_SEED
 from proving_ground.contracts import fingerprint
 
 POLICY_SCHEMA = "pg-gate-policy/1"
+MDE_KEYS = frozenset({"discordance", "task_concentration", "effect_sd"})
 GATE_SCHEMA = "pg-gate/1"
 PASS, FAIL, INCONCLUSIVE = "pass", "fail", "inconclusive"
 
@@ -35,6 +36,10 @@ class GatePolicy:
     cost_ratio_max: float | None = None
     max_undefined_resample_fraction: float = 0.05
     schema: str = POLICY_SCHEMA
+    # Predeclared, versioned (part of the digest) assumptions for the MDE shown with the gate:
+    # discordance (single-seed) or task_concentration + effect_sd (repeated-seed). None = none
+    # declared, so the MDE reads "unavailable" instead of using a guessed value.
+    mde_assumptions: dict[str, float] | None = None
 
     def __post_init__(self) -> None:
         if self.schema != POLICY_SCHEMA:
@@ -61,9 +66,25 @@ class GatePolicy:
             raise ValueError("max_undefined_resample_fraction must be in [0,1]")
         if self.cost_ratio_max is not None and self.cost_ratio_max <= 0:
             raise ValueError("cost_ratio_max must be positive")
+        if self.mde_assumptions is not None:
+            a = self.mde_assumptions
+            if not isinstance(a, dict) or not a or set(a) - MDE_KEYS:
+                raise ValueError(
+                    f"mde_assumptions must be a non-empty object within {sorted(MDE_KEYS)}"
+                )
+            for k, v in a.items():
+                if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v):
+                    raise ValueError(f"mde_assumptions.{k} must be a finite number")
+            if "discordance" in a and not 0 < a["discordance"] <= 1:
+                raise ValueError("mde_assumptions.discordance must be in (0,1]")
+            if a.get("task_concentration", 1) <= 0 or a.get("effect_sd", 0) < 0:
+                raise ValueError("task_concentration must be > 0 and effect_sd >= 0")
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        if d["mde_assumptions"] is None:
+            del d["mde_assumptions"]  # keeps the digest of every policy registered before F17
+        return d
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "GatePolicy":
@@ -73,7 +94,7 @@ class GatePolicy:
         if data.get("schema") != POLICY_SCHEMA:
             raise ValueError(f"unsupported policy schema {data.get('schema')!r}")
         known = {f.name for f in fields(cls)}
-        optional = {"cost_ratio_max", "max_undefined_resample_fraction"}
+        optional = {"cost_ratio_max", "max_undefined_resample_fraction", "mde_assumptions"}
         if unknown := sorted(set(data) - known):
             raise ValueError(f"unknown policy fields: {unknown}")
         if missing := sorted(known - optional - set(data)):

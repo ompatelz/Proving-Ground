@@ -252,6 +252,7 @@ def _shape(conn: Conn, row: dict[str, Any], gate: dict[str, Any] | None = None) 
             "baseline_rate": (result.get("assumptions") or {}).get("p_base"),
             "n": (result.get("assumptions") or {}).get("n_tasks"),
             "assumptions": result.get("assumptions"),
+            "assumption_source": mde.get("assumption_source", "comparison_request"),
             "design": mde.get("design"),
             "note": result.get("note"),
         },
@@ -285,7 +286,8 @@ def comparison_view(conn: Conn, comparison_id: str) -> dict[str, Any]:
     if gates is None:
         return _shape(conn, row, None)
     gate = _fail_closed(conn, row, gates["gate"])
-    return _shape(conn, row, _gate_shape(gates["policy_id"], gate))
+    pinned = {**row, "mde": gates["gate"]["evidence"]["mde"] or row["mde"]}  # labelled by source
+    return _shape(conn, pinned, _gate_shape(gates["policy_id"], gate))
 
 
 def list_comparisons(conn: Conn, limit: int, offset: int) -> list[dict[str, Any]]:
@@ -408,14 +410,25 @@ def check_gate(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
                 bootstrap_resamples=params["bootstrap_resamples"],
                 bootstrap_seed=params["bootstrap_seed"],
             )
-        gate = analysis.evaluate_gate(used, policy, mde=row["mde"])
+        mde = row["mde"]
+        if policy.mde_assumptions is not None:  # the policy's declared, versioned assumptions rule
+            mde = {
+                **importlib.import_module("proving_ground.analysis.power").mde_for_comparison(
+                    used, **policy.mde_assumptions
+                ),
+                "assumption_source": f"policy:{pol['policy_id']}@{pol['digest'][:12]}",
+            }
+        gate = analysis.evaluate_gate(used, policy, mde=mde)
         conn.execute(
             "INSERT INTO gate_checks (comparison_id, policy_id, policy_digest, analysis, gate)"
             " VALUES (%s,%s,%s,%s,%s)",
             (row["comparison_id"], pol["policy_id"], pol["digest"], Jsonb(used), Jsonb(gate)),
         )
     gate = _fail_closed(conn, row, gate)
-    shaped = _shape(conn, {**row, "analysis": used}, _gate_shape(pol["policy_id"], gate))
+    mde_used = gate["evidence"]["mde"] or row["mde"]  # the stored check pins its own MDE
+    shaped = _shape(
+        conn, {**row, "analysis": used, "mde": mde_used}, _gate_shape(pol["policy_id"], gate)
+    )
     est = shaped["estimate"]
     return {
         "schema_version": 1,
