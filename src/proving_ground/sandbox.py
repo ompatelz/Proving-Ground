@@ -110,8 +110,9 @@ def parse_result(
         ):
             raise ValueError("invalid trace event")
         item: dict[str, Any] = {
-            "kind": event["kind"][:32],
-            "summary": redact(event["summary"][:2000], secrets),
+            # redact the whole value first: truncating first could leave a secret's prefix behind
+            "kind": redact(event["kind"], secrets)[:32],
+            "summary": redact(event["summary"], secrets)[:2000],
         }
         if isinstance(event.get("tokens"), int):
             item["tokens"] = event["tokens"]

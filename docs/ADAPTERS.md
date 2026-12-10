@@ -45,6 +45,15 @@ file <= 256,000 bytes and all results <= 900,000 bytes. Synthetic tasks accept m
 declared writable files only. For bound tasks the scorer is also told which paths were added (they
 must not exist in the image repository, nor have a non-directory parent) and which were deleted
 (must be regular files); the hidden tests are restored as before.
+Retention and secrets: the *applied and scored* content is always the agent's original submission, but
+the retained `patch` and `submission_diff` artifacts, trace events, error text and score detail are
+redacted evidence: the attempt's own proxy credential and the usual secret patterns become
+`[REDACTED]` (trace values are redacted before they are truncated). Only `kind`, `summary` and
+`tokens` of a trace event are kept; other fields such as reasoning or thoughts are dropped, but free
+text in `summary` cannot be proven reasoning-free. Each result's provenance has `submission_evidence`:
+`execution_sha256` hashes the exact content that was applied (replacements as canonical JSON, or the
+diff text), `redacted`/`artifact_content` say whether the stored artifacts differ from it, and the
+`sha256` in the artifacts table describes the stored (redacted) evidence.
 The in-repo `mock` adapter returns a diff for tasks listed in `config.diffs` ({task_id: diff text}).
 
 Anvil is not required to exist: `agent_runtime/run.py mock` is a conforming reference. No Anvil

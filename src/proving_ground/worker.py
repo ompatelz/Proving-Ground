@@ -5,6 +5,8 @@ that fails the tests) is an agent-side status; Docker/engine/launch failures, lo
 worker shutdowns are infrastructure attempts that are retried and never counted against the agent.
 """
 
+import dataclasses
+import hashlib
 import json
 import os
 import subprocess
@@ -30,6 +32,18 @@ def _safe_limits(plan: dict[str, Any]) -> dict[str, Any] | None:
         return bound_exec.effective_limits(plan)
     except ValueError:
         return None  # legacy plan below the supported minimum: already reported as scorer_error
+
+
+def _evidence(fmt: str, execution: str, redacted: bool) -> dict[str, Any]:
+    """Provenance for retained submission artifacts. The stored artifacts (and their sha256 in the
+    artifacts table) are *evidence*, redacted of known credentials; ``execution_sha256`` hashes the
+    exact content that was applied and scored."""
+    return {
+        "format": fmt,
+        "execution_sha256": hashlib.sha256(execution.encode()).hexdigest(),
+        "artifact_content": "redacted_evidence" if redacted else "verbatim",
+        "redacted": redacted,
+    }
 
 
 def code_commit() -> str:
@@ -288,6 +302,7 @@ class Worker:
         ledger: dict[str, int] | None,
         role: str,
         agent_limits: dict[str, Any] | None = None,
+        evidence: dict[str, Any] | None = None,
     ) -> None:
         cases = [{"name": c.name, "status": c.status} for c in score.cases]
         artifacts["score"] = json.dumps(
@@ -302,6 +317,8 @@ class Worker:
             "scorer_effective_limits": _safe_limits(plan),
             "agent_effective_limits": agent_limits,  # None for trusted controls (no agent)
         }
+        if evidence:
+            extra["submission_evidence"] = evidence
         if score.outcome == "infra_error":
             return self._infra(claim, score.detail)
         if score.outcome == "scorer_error":
@@ -499,10 +516,13 @@ class Worker:
             )
         deletions: list[str] = []
         creations: list[str] = []
+        secrets = (token,)  # the attempt's proxy credential, known to the agent: never retained
         if isinstance(
             submission, str
         ):  # versioned unified diff: applied here, exactly or not at all
-            artifacts["submission_diff"] = submission.encode()
+            execution, fmt = submission, "unified_diff"
+            shown = sandbox.redact(submission, secrets)
+            artifacts["submission_diff"] = shown.encode()
             try:
                 applied = self._apply_diff(
                     claim, plan, task if plan is None else None, submission, baseline
@@ -510,13 +530,19 @@ class Worker:
             except patching.PatchError as exc:
                 artifacts["trace"] = json.dumps(trace).encode()
                 return self._finish(
-                    claim, "agent_error", False, f"invalid submission: {exc}", [], artifacts,
+                    claim, "agent_error", False,
+                    sandbox.redact(f"invalid submission: {exc}", secrets)[:500], [], artifacts,
                     started, ledger,
+                    evidence=_evidence(fmt, execution, shown != execution),
                 )  # fmt: skip
             reps, deletions, creations = applied.replacements, applied.deletions, applied.creations
         else:
             reps = submission
-        artifacts["patch"] = json.dumps(reps, sort_keys=True).encode()
+            execution, fmt = json.dumps(reps, sort_keys=True), "replacements"
+        # scoring above/below uses the original `reps`; retained artifacts are redacted evidence
+        shown_reps = [[sandbox.redact(p, secrets), sandbox.redact(c, secrets)] for p, c in reps]
+        evidence = _evidence(fmt, execution, shown_reps != reps)
+        artifacts["patch"] = json.dumps(shown_reps, sort_keys=True).encode()
         artifacts["trace"] = json.dumps(trace).encode()
         if plan is not None:
             if state["hb"] != "ok":
@@ -526,13 +552,18 @@ class Worker:
             )
             if state["hb"] != "ok":
                 return self._after_stop_with(claim, state, artifacts, started, ledger)
-            return self._finish_bound(
-                claim, plan, bound_score, artifacts, started, ledger, "agent", agent_limits
+            bound_score = dataclasses.replace(
+                bound_score, detail=sandbox.redact(bound_score.detail, secrets)
             )
+            return self._finish_bound(
+                claim, plan, bound_score, artifacts, started, ledger, "agent", agent_limits,
+                evidence,
+            )  # fmt: skip
         assert task is not None
         # Fresh trusted container; the agent sandbox is already gone (--rm) and shared nothing.
         scorer = DockerScorer(self.scorer_image, int(spec["budgets"]["score_timeout_s"]))
         score = scorer.score(task, Submission(tuple((p, c) for p, c in reps)))
+        score = dataclasses.replace(score, detail=sandbox.redact(score.detail, secrets))
         if state["hb"] == "fenced":
             return  # lost the lease while scoring: the new holder's result is the only one
         if state["hb"] == "shutdown":
@@ -557,6 +588,7 @@ class Worker:
                 artifacts,
                 started,
                 ledger,
+                evidence=evidence,
             )
         # completed or scorer_timeout (the latter mirrors the evidence store: unresolved, agent-side)
         self._finish(
@@ -569,6 +601,7 @@ class Worker:
             started,
             ledger,
             score=score.outcome,
+            evidence=evidence,
         )
 
     def _finish(
@@ -583,6 +616,7 @@ class Worker:
         ledger: dict[str, int] | None = None,
         score: str = "",
         extra: dict[str, Any] | None = None,
+        evidence: dict[str, Any] | None = None,
     ) -> None:
         agent_id = claim["agent_id"]
         provenance = {
@@ -604,6 +638,8 @@ class Worker:
             "budgets": claim["spec"]["budgets"],
             "synthetic_or_observed": os.environ.get("PG_RESULT_KIND", "unspecified"),
         }
+        if evidence:
+            provenance["submission_evidence"] = evidence
         if extra:  # image-bound tasks: the identity of what actually scored the trial
             provenance |= extra
             provenance["scorer_image"] = extra["task_image"]

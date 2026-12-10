@@ -220,3 +220,19 @@ def test_parse_submission_accepts_exactly_the_two_forms():
         sandbox.parse_result(
             line({"patch": {"format": patching.FORMAT, "diff": FIX}, "trace": trace}), M, ()
         )
+
+
+def test_trace_is_redacted_before_truncation_and_keeps_only_public_fields():
+    token = "pgt_" + "Ab3_-" * 6
+    event = {
+        "kind": "k" * 20 + token, "summary": "x" * 1985 + token, "tokens": 7,
+        "reasoning": "PRIVATE", "thought": {"n": "PRIVATE"}, "analysis": ["PRIVATE"],
+    }  # fmt: skip
+    for form in ({"replacements": [], "trace": [event]},
+                 {"patch": {"format": patching.FORMAT, "diff": ""}, "trace": [event]}):  # fmt: skip
+        _, trace = sandbox.parse_submission(line(form), M, (token,))
+        (clean,) = trace
+        assert set(clean) == {"kind", "summary", "tokens"}
+        assert "PRIVATE" not in json.dumps(trace)
+        assert token[:6] not in clean["kind"] and token[:6] not in clean["summary"]
+        assert len(clean["kind"]) <= 32 and len(clean["summary"]) <= 2000

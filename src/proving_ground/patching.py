@@ -17,6 +17,9 @@ Accepted grammar (anything else is rejected):
   line numbers are exact, and whose context and removed lines equal the baseline at that position;
 * ``\\ No newline at end of file`` markers, which must agree with the baseline.
 
+Error messages never echo diff content except complete (untruncated) paths, so a caller can redact
+known secrets from them reliably.
+
 Not supported (rejected): renames, copies, mode changes, symlinks, binary patches, adding or
 deleting an empty file, paths with ``..``/absolute/Windows/``.git`` forms, case-insensitive
 duplicate targets, and any edit to a protected (hidden test) path.
@@ -90,7 +93,7 @@ def _name(raw: str, prefix: str) -> str | None:
     if raw == NULL:
         return None
     if not raw.startswith(prefix):
-        raise PatchError(f"file name {raw!r} must start with {prefix!r} or be {NULL}")
+        raise PatchError(f"file name must start with {prefix!r} or be {NULL}")
     return validate_path(raw[len(prefix) :])
 
 
@@ -115,7 +118,7 @@ class _FilePatch:
 def _parse_hunk(lines: list[str], i: int) -> tuple[_Hunk, int]:
     m = HUNK.match(lines[i])
     if not m:
-        raise PatchError(f"malformed hunk header {lines[i][:60]!r}")
+        raise PatchError(f"malformed hunk header at line {i + 1}")
     ostart, olen = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
     nstart, nlen = int(m.group(3)), int(m.group(4) if m.group(4) is not None else 1)
     hunk = _Hunk(ostart, olen, nstart, nlen, [])
@@ -147,7 +150,7 @@ def _parse_hunk(lines: list[str], i: int) -> tuple[_Hunk, int]:
         elif kind == "+":
             n += 1
         else:
-            raise PatchError(f"malformed hunk body line {line[:40]!r}")
+            raise PatchError(f"malformed hunk body line {i}")
         if o > olen or n > nlen:
             raise PatchError("hunk is longer than its header says")
         hunk.body.append((kind, text))
@@ -189,10 +192,10 @@ def parse(diff: str) -> list[_FilePatch]:
                 if line in ("new file mode 100644", "deleted file mode 100644"):
                     ext.add(line.split()[0])
                 elif not INDEX.match(line):
-                    raise PatchError(f"unsupported header {line[:60]!r}")
+                    raise PatchError(f"unsupported header at line {i + 1}")
                 i += 1
         if i >= len(lines) or not lines[i].startswith("--- "):
-            raise PatchError(f"unexpected line {lines[min(i, len(lines) - 1)][:60]!r}")
+            raise PatchError(f"unexpected line {min(i, len(lines) - 1) + 1}")
         old = _name(lines[i][4:], "a/")
         i += 1
         if i >= len(lines) or not lines[i].startswith("+++ "):
@@ -221,7 +224,7 @@ def parse(diff: str) -> list[_FilePatch]:
         if not hunks:
             raise PatchError(f"{path}: no hunks (empty-file add/delete is not supported)")
         if i < len(lines) and not lines[i].startswith(("diff --git ", "--- ")):
-            raise PatchError(f"unexpected line after hunks: {lines[i][:60]!r}")
+            raise PatchError(f"unexpected line after hunks: line {i + 1}")
         out.append(_FilePatch(path, kind, hunks))
         if len(out) > MAX_FILES:
             raise PatchError(f"more than {MAX_FILES} files")
