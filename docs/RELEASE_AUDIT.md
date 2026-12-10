@@ -66,8 +66,8 @@ partial. No gate moved to "met" beyond the synthetic scope.
 | F24 | Reusable action: base vs candidate, paired evidence and gate; cache only immutable base results | `action/` | `test_action.py` (offline); `tests/live/test_live.py` against a real API (base reused, fresh candidate) | **P** | Never executed in a real GitHub workflow; comment posting never exercised against GitHub; `action.yml` not linted. |
 | F25 | Run progress reconciles with persisted trials | `GET /v1/runs/{id}/events` (SSE), `run_view.progress`; dashboard polling | `test_api.py::test_lists_trials_events_and_auth` | **V** (API stream) | Dashboard polls rather than consuming SSE (decision D2). |
 
-Counts: **V** F1, F3 (capability), F8 (agent sandbox), F10, F11, F15, F16, F20, F22, F23, F25; **P** F2, F4, F5, F6, F7, F9,
-F12, F13, F14, F17, F18, F19, F21, F24; **A** none. Several V rows are scoped as stated.
+Counts: **V** F1, F3 (capability), F8 (agent sandbox), F10, F11, F15, F16, F20, F21, F22, F23, F25; **P** F2, F4, F5, F6, F7, F9,
+F12, F13, F14, F17, F18, F19, F24; **A** none. Several V rows are scoped as stated.
 
 ## Non-functional requirements
 
@@ -139,7 +139,7 @@ F12, F13, F14, F17, F18, F19, F21, F24; **A** none. Several V rows are scoped as
 1. **Merge #18 after scorer review** (bounded logs, disk, exit handling, image identity), then re-audit F2, F4, F5, F8,
    F9, F14 and Gates A/D. Land the queue-only load tool and Compose smoke (independent of #18; it does not close Gate D).
 2. Wire "controls attested" into run/comparison policy if the owner wants a block (F5); decide D4.
-3. F21: export-and-recompute test (PR #19 or equivalent). F13: trace-has-no-reasoning regression test.
+3. F13: trace-has-no-reasoning regression test.
 4. F24: run the action in a real workflow on a throwaway branch; exercise comment posting.
 5. **Measured outcomes (each needs retained artifacts):** (a) pin a public subset with reviewed terms and pass
    gold/empty controls on its images; (b) one real agent run under a capped, supervised budget (also the first
@@ -162,7 +162,7 @@ Run artifacts: `artifacts/controls.json`, `artifacts/platform-demo.json` (git-ig
 
 ## Known doc drift (owned elsewhere, not edited here)
 
-`docs/PLATFORM.md` "Known gaps" still says artifact retention is "in PR14" (merged). `docs/ADAPTERS.md` says the
+`docs/PLATFORM.md` "Known gaps" was corrected by #19 (artifact retention). `docs/ADAPTERS.md` says the
 Anvil `config.command` defaults to `anvil-pg-adapter` but `sandbox.agent_command` requires it (reported to the platform
 owner). `docs/ROADMAP.md` and `docs/PROJECT_CONTEXT.md` predate the platform and are historical.
 
