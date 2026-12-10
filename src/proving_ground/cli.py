@@ -21,7 +21,10 @@ def main() -> int:
 
     if len(sys.argv) > 1 and sys.argv[1] in COMMANDS:
         return platform_main(sys.argv[1:])
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="platform commands (run '<command> --help'): " + ", ".join(COMMANDS),
+    )
     parser.add_argument("command", choices=["controls", "validate-task", "export-task", "summary"])
     parser.add_argument("--run-id", help="Stored run ID to inspect")
     parser.add_argument(
