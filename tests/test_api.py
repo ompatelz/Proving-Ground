@@ -58,6 +58,7 @@ def _suite(api, n=12, version="v1"):
     body = {
         "suite_id": "big",
         "version": version,
+        "controls_policy": "waived",  # fixture suite: no trusted gold
         "tasks": [json.loads(dump_task(t)) for t in tasks],
         "source": {
             "kind": "synthetic",

@@ -62,8 +62,14 @@ def tasks(version: str = "synthetic-v1") -> list[Task]:
     ]
 
 
-def import_body(suite_id: str = "synthetic", version: str = "synthetic-v1") -> dict[str, Any]:
-    return {
+def import_body(
+    suite_id: str = "synthetic", version: str = "synthetic-v1", controls_policy: str = "waived"
+) -> dict[str, Any]:
+    """``waived`` (the fixture default) cannot yield verified controls; pass ``"required"`` to carry
+    the gold replacements the server needs to run the trusted gold/empty controls itself."""
+    controls = {"controls": {"gold": gold_patches()}} if controls_policy == "required" else {}
+    return controls | {
+        "controls_policy": controls_policy,
         "suite_id": suite_id,
         "version": version,
         "tasks": [json.loads(dump_task(t)) for t in tasks(version)],
@@ -80,6 +86,40 @@ def import_body(suite_id: str = "synthetic", version: str = "synthetic-v1") -> d
 
 def gold_patches() -> dict[str, list[list[str]]]:
     return {i: [["solution.py", gold]] for i, (_, gold, _, _) in _SPECS.items()}
+
+
+def run_trusted_controls(
+    http: Any, suite_id: str = "synthetic", version: str = "synthetic-v1", timeout_s: float = 300
+) -> dict[str, Any]:
+    """Run the server-side gold/empty controls through the API (an httpx.Client with the write
+    token) and record them. Returns the controls state; raises if they do not verify in time."""
+    import time
+
+    started = http.post(f"/v1/suites/{suite_id}/controls/run", params={"version": version})
+    started.raise_for_status()
+    ids = started.json()
+    deadline = time.monotonic() + timeout_s
+    while any(
+        http.get(f"/v1/runs/{ids[k]}").json()["status"] not in ("completed", "failed", "cancelled")
+        for k in ("gold_run_id", "empty_run_id")
+    ):
+        if time.monotonic() > deadline:
+            raise TimeoutError("control runs did not finish (is a worker running?)")
+        time.sleep(1)
+    rec = http.post(
+        "/v1/suites/controls",
+        json={
+            "suite_id": suite_id,
+            "version": version,
+            "gold_run_id": ids["gold_run_id"],
+            "empty_run_id": ids["empty_run_id"],
+        },
+    )
+    rec.raise_for_status()
+    state: dict[str, Any] = rec.json()
+    if not state["controls_verified"]:
+        raise RuntimeError(f"controls did not verify: {state}")
+    return state
 
 
 def naive_cassette(solved: set[str], version: str = "synthetic-v1") -> dict[str, Any]:

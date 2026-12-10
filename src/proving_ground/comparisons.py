@@ -33,6 +33,43 @@ def _tasks_by_hash(conn: Conn, *run_ids: str) -> dict[str, str]:
     return {r["task_hash"]: r["task_id"] for r in rows.fetchall()}
 
 
+def _controls(conn: Conn, run_ids: list[str]) -> dict[str, Any]:
+    """Trusted-controls evidence for the suite versions behind these runs (one entry per version)."""
+    from proving_ground.binding import controls_state
+
+    seen: dict[tuple[str, str], dict[str, Any]] = {}
+    for run_id in run_ids:
+        r = conn.execute(
+            "SELECT suite_id, suite_version FROM runs WHERE run_id=%s", (run_id,)
+        ).fetchone()
+        if r is not None and (r["suite_id"], r["suite_version"]) not in seen:
+            s = controls_state(conn, r["suite_id"], r["suite_version"])
+            seen[(r["suite_id"], r["suite_version"])] = {
+                "suite": f"{r['suite_id']}@{r['suite_version']}",
+                "policy": s["controls_policy"],
+                "verified": s["controls_verified"],
+            }
+    suites = list(seen.values())
+    return {
+        "verified": bool(suites) and all(s["verified"] for s in suites),
+        "waived": any(s["policy"] == "waived" for s in suites),
+        "suites": suites,
+    }
+
+
+def _fail_closed(conn: Conn, row: dict[str, Any], gate: dict[str, Any]) -> dict[str, Any]:
+    """Withhold a stored 'pass' unless trusted gold/empty controls back it now. Applied when a gate
+    is read, never written, so later verification or revocation is honored."""
+    ids = [row["base_run_id"], row["candidate_run_id"]]
+    if gate["verdict"] != "pass" or _controls(conn, ids)["verified"]:
+        return gate
+    return {
+        **gate,
+        "verdict": "inconclusive",
+        "reasons": [*gate["reasons"], "controls not verified (waived or missing): pass withheld"],
+    }
+
+
 def create_comparison(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
     allowed = {
         "client_request_id",
@@ -85,6 +122,15 @@ def create_comparison(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
             raise Conflict(f"{key} has unfinished trials; compare only terminal runs")
         views.append(view)
     base, cand = views
+    unverified = [
+        s["suite"]
+        for s in _controls(conn, [base["run_id"], cand["run_id"]])["suites"]
+        if s["policy"] == "required" and not s["verified"]
+    ]
+    if (
+        unverified
+    ):  # fail closed: a required-controls suite has no trusted evidence (or it was revoked)
+        raise Conflict(f"no verified gold/empty controls for {', '.join(unverified)}")
     if base["suite"]["hash"] != cand["suite"]["hash"]:
         raise RegistryError(
             "runs were made on different suite versions; the primary comparison needs identical tasks"
@@ -199,6 +245,7 @@ def _shape(conn: Conn, row: dict[str, Any], gate: dict[str, Any] | None = None) 
     }
     out["synthetic"] = bool(out["base"]["synthetic"] or out["candidate"]["synthetic"])
     out["gate"] = gate
+    out["controls"] = _controls(conn, [row["base_run_id"], row["candidate_run_id"]])
     return out
 
 
@@ -213,7 +260,10 @@ def comparison_view(conn: Conn, comparison_id: str) -> dict[str, Any]:
         " ORDER BY created_at DESC LIMIT 1",
         (comparison_id,),
     ).fetchone()
-    return _shape(conn, row, _gate_shape(gates["policy_id"], gates["gate"]) if gates else None)
+    if gates is None:
+        return _shape(conn, row, None)
+    gate = _fail_closed(conn, row, gates["gate"])
+    return _shape(conn, row, _gate_shape(gates["policy_id"], gate))
 
 
 def list_comparisons(conn: Conn, limit: int, offset: int) -> list[dict[str, Any]]:
@@ -229,7 +279,10 @@ def list_comparisons(conn: Conn, limit: int, offset: int) -> list[dict[str, Any]
             "base_run_id": r["base_run_id"],
             "candidate_run_id": r["candidate_run_id"],
             "created_at": r["created_at"].isoformat(),
-            "verdict": r["verdict"],
+            "verdict": "inconclusive"
+            if r["verdict"] == "pass"
+            and not _controls(conn, [r["base_run_id"], r["candidate_run_id"]])["verified"]
+            else r["verdict"],
         }
         for r in rows
     ]
@@ -339,6 +392,7 @@ def check_gate(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
             " VALUES (%s,%s,%s,%s,%s)",
             (row["comparison_id"], pol["policy_id"], pol["digest"], Jsonb(used), Jsonb(gate)),
         )
+    gate = _fail_closed(conn, row, gate)
     shaped = _shape(conn, {**row, "analysis": used}, _gate_shape(pol["policy_id"], gate))
     est = shaped["estimate"]
     return {
@@ -363,6 +417,7 @@ def check_gate(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         "design_support": shaped["design_support"],
         "gate": gate,
         "analysis": used,
+        "controls": shaped["controls"],
     }
 
 

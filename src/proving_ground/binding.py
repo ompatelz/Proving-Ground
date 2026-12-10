@@ -319,22 +319,45 @@ def controls_state(conn: Conn, suite_id: str, version: str) -> dict[str, Any]:
     the API and take their submission from the hidden gold patch or an empty patch, so the role is
     proven by construction rather than claimed by a writer."""
     rows = conn.execute(
-        "SELECT kind, run_id, detail FROM suite_controls WHERE suite_id=%s AND version=%s AND passed"
+        "SELECT kind, run_id, passed, detail FROM suite_controls WHERE suite_id=%s AND version=%s"
         " ORDER BY attempt_id DESC",
         (suite_id, version),
     ).fetchall()
+    policy = controls_policy(conn, suite_id, version)
+    seen: set[str] = set()
     latest: dict[str, str] = {}
     verified: dict[str, str] = {}
     for r in rows:
-        latest.setdefault(r["kind"], r["run_id"])
+        if r["kind"] in seen:
+            continue  # only the newest attempt per kind counts: a later failure revokes
+        seen.add(r["kind"])
+        if not r["passed"]:
+            continue
+        latest[r["kind"]] = r["run_id"]
         if r["detail"].get("agent_adapter") == CONTROL_ADAPTER[r["kind"]]:
-            verified.setdefault(r["kind"], r["run_id"])
+            verified[r["kind"]] = r["run_id"]
     return {
+        "controls_policy": policy,
         "controls_attested": set(latest) == {"gold", "empty"},
-        "controls_verified": set(verified) == {"gold", "empty"},
+        # a waived suite has no trusted gold, so nothing can verify it
+        "controls_verified": policy == "required" and set(verified) == {"gold", "empty"},
         "controls_evidence": latest,
         "controls_verified_evidence": verified,
     }
+
+
+def controls_policy(conn: Conn, suite_id: str, version: str) -> str:
+    """'required' for bound suites and unbound imports that kept the default; 'waived' for an
+    explicit waiver and for suites imported before the policy existed."""
+    if conn.execute(
+        "SELECT 1 FROM bound_suites WHERE suite_id=%s AND version=%s", (suite_id, version)
+    ).fetchone():
+        return "required"
+    row = conn.execute(
+        "SELECT policy FROM suite_control_policy WHERE suite_id=%s AND version=%s",
+        (suite_id, version),
+    ).fetchone()
+    return str(row["policy"]) if row else "waived"
 
 
 def _control_agent(conn: Conn, kind: str) -> str:
@@ -366,11 +389,13 @@ def _control_agent(conn: Conn, kind: str) -> str:
 
 
 def start_control_runs(conn: Conn, suite_id: str, version: str) -> dict[str, Any]:
-    """Create (idempotently) the gold and empty control runs for a bound suite version."""
+    """Create (idempotently) the gold and empty control runs for a suite whose policy is required."""
     if not conn.execute(
-        "SELECT 1 FROM bound_suites WHERE suite_id=%s AND version=%s", (suite_id, version)
+        "SELECT 1 FROM suites WHERE suite_id=%s AND version=%s", (suite_id, version)
     ).fetchone():
-        raise KeyError("bound suite")
+        raise KeyError("suite")
+    if controls_policy(conn, suite_id, version) != "required":
+        raise Conflict(f"{suite_id}@{version} has controls_policy 'waived': no trusted gold to run")
     out: dict[str, Any] = {"schema_version": 1, "suite_id": suite_id, "version": version}
     for kind in ("gold", "empty"):
         run = create_run(

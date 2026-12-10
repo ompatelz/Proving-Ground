@@ -7,7 +7,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from proving_ground.contracts import fingerprint
+from proving_ground.contracts import Submission, fingerprint
 from proving_ground.db import Conn, emit
 from proving_ground.manifests import dump_task, loads_task
 
@@ -36,9 +36,15 @@ def _ident(value: Any, name: str) -> str:
 
 
 def import_suite(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"suite_id", "version", "source", "tasks"}
-    if set(body) - allowed or not {"suite_id", "version", "source", "tasks"} <= set(body):
-        raise RegistryError(f"suite import requires exactly {sorted(allowed)}")
+    required_keys = {"suite_id", "version", "source", "tasks"}
+    allowed = required_keys | {"controls_policy", "controls"}
+    if set(body) - allowed or not required_keys <= set(body):
+        raise RegistryError(
+            f"suite import requires {sorted(required_keys)}, optional {sorted(allowed - required_keys)}"
+        )
+    policy = body.get("controls_policy", "required")
+    if policy not in ("required", "waived"):
+        raise RegistryError("controls_policy must be 'required' or 'waived'")
     suite_id, version = _ident(body["suite_id"], "suite_id"), _ident(body["version"], "version")
     source = body["source"]
     required = {"kind", "name", "acquired_on", "terms_review", "selection", "exclusions"}
@@ -62,6 +68,7 @@ def import_suite(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         if task.task_id in tasks:
             raise RegistryError(f"duplicate task_id {task.task_id}")
         tasks[task.task_id] = task
+    gold = _gold_material(body.get("controls"), tasks, policy)
     suite_hash = fingerprint({k: t.digest for k, t in sorted(tasks.items())})
     row = conn.execute(
         "SELECT suite_hash, provenance FROM suites WHERE suite_id=%s AND version=%s",
@@ -72,6 +79,9 @@ def import_suite(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
             raise Conflict(
                 f"{suite_id}@{version} exists with different tasks; publish a new version"
             )
+        stored = _stored_policy(conn, suite_id, version)
+        if stored is not None and (stored["policy"], stored["gold"]) != (policy, gold):
+            raise Conflict(f"{suite_id}@{version} exists with a different controls policy or gold")
         return suite_view(conn, suite_id, version) | {"created": False}
     conn.execute(
         "INSERT INTO suites (suite_id, version, suite_hash, provenance, task_count)"
@@ -83,7 +93,61 @@ def import_suite(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
             "INSERT INTO suite_tasks VALUES (%s, %s, %s, %s, %s)",
             (suite_id, version, task_id, task.digest, dump_task(task)),
         )
+    conn.execute(
+        "INSERT INTO suite_control_policy (suite_id, version, policy, set_by) VALUES (%s,%s,%s,%s)",
+        (suite_id, version, policy, "import"),
+    )
+    for task_id, reps in sorted(gold.items()):
+        conn.execute(
+            "INSERT INTO suite_control_gold VALUES (%s,%s,%s,%s)",
+            (suite_id, version, task_id, Jsonb(reps)),
+        )
     return suite_view(conn, suite_id, version) | {"created": True}
+
+
+def _gold_material(controls: Any, tasks: dict[str, Any], policy: str) -> dict[str, list[list[str]]]:
+    """Validated gold replacements per task. ``required`` needs gold for every task so the server
+    can run the gold control itself; ``waived`` takes none (it can never yield verified controls)."""
+    if policy == "waived":
+        if controls:
+            raise RegistryError("controls are only accepted with controls_policy 'required'")
+        return {}
+    gold = (
+        controls.get("gold") if isinstance(controls, dict) and set(controls) == {"gold"} else None
+    )
+    if not isinstance(gold, dict) or set(gold) != set(tasks):
+        raise RegistryError(
+            "controls_policy 'required' needs controls {'gold': {task_id: [[path, content], ...]}}"
+            " for every task (or pass controls_policy 'waived' explicitly)"
+        )
+    out: dict[str, list[list[str]]] = {}
+    for task_id, reps in sorted(gold.items()):
+        try:
+            pairs = tuple((p, c) for p, c in reps)
+            if not pairs or not all(isinstance(x, str) for pc in pairs for x in pc):
+                raise ValueError("gold needs at least one [path, content] string pair")
+            Submission(pairs).apply(tasks[task_id])
+        except (ValueError, TypeError) as exc:
+            raise RegistryError(f"invalid gold for {task_id}: {exc}") from exc
+        out[task_id] = [[p, c] for p, c in pairs]
+    return out
+
+
+def _stored_policy(conn: Conn, suite_id: str, version: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT policy FROM suite_control_policy WHERE suite_id=%s AND version=%s",
+        (suite_id, version),
+    ).fetchone()
+    if row is None:
+        return None  # legacy suite imported before the policy existed
+    gold = {
+        r["task_id"]: r["replacements"]
+        for r in conn.execute(
+            "SELECT task_id, replacements FROM suite_control_gold WHERE suite_id=%s AND version=%s",
+            (suite_id, version),
+        ).fetchall()
+    }
+    return {"policy": row["policy"], "gold": gold}
 
 
 def suite_view(conn: Conn, suite_id: str, version: str | None = None) -> dict[str, Any]:
@@ -584,12 +648,11 @@ def _controls_state(conn: Conn, suite_id: str, version: str) -> dict[str, Any]:
 
 
 def _require_verified_controls(conn: Conn, suite_id: str, version: str, agent_id: str) -> None:
-    """Bound suites only accept real agents once real gold/empty control runs have passed."""
+    """Suites whose controls policy is 'required' (all bound suites, new unbound imports by
+    default) only accept real agents once the trusted gold/empty control runs have passed."""
     from proving_ground.binding import controls_state
 
-    if not conn.execute(
-        "SELECT 1 FROM bound_suites WHERE suite_id=%s AND version=%s", (suite_id, version)
-    ).fetchone():
+    if controls_state(conn, suite_id, version)["controls_policy"] != "required":
         return
     adapter = conn.execute("SELECT adapter FROM agents WHERE agent_id=%s", (agent_id,)).fetchone()
     if adapter and adapter["adapter"].startswith("control_"):

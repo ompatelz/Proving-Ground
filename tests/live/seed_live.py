@@ -35,7 +35,8 @@ def seed(api: str, token: str, tag: str) -> dict:
         r.raise_for_status()
         return r.json()
 
-    post("/v1/suites/import", syn.import_body())
+    post("/v1/suites/import", syn.import_body(controls_policy="required"))
+    syn.run_trusted_controls(http)
     suite = http.get("/v1/suites/synthetic", params={"version": "synthetic-v1"}).json()
     post(
         "/v1/policies",

@@ -216,6 +216,34 @@ class Worker:
             return self._after_stop(claim, state, started)
         self._finish_bound(claim, plan, score, {}, started, None, f"control_{control}")
 
+    def _control_unbound(
+        self,
+        claim: dict[str, Any],
+        done: threading.Event,
+        task: Any,
+        control: str,
+        started: float,
+    ) -> None:
+        """Trusted control for an unbound suite: no agent container. ``gold`` submits the gold
+        replacements stored at import, ``empty`` submits nothing; both go through the normal scorer."""
+        stop, state = threading.Event(), {"hb": "ok"}
+        self._heartbeat(claim, done, stop, state)
+        reps: list[list[str]] = []
+        if control == "gold":
+            with self.pool.connection() as conn:
+                row = conn.execute(
+                    "SELECT replacements FROM suite_control_gold g JOIN runs r ON"
+                    " (r.suite_id, r.suite_version) = (g.suite_id, g.version)"
+                    " WHERE r.run_id=%s AND g.task_id=%s",
+                    (claim["run_id"], task.task_id),
+                ).fetchone()
+            if row is None:
+                return self._finish(
+                    claim, "scorer_error", None, "no gold stored for this task", [], {}, started
+                )
+            reps = row["replacements"]
+        self._score_unbound(claim, task, reps, {}, state, started, None)
+
     def _score_bound(
         self,
         claim: dict[str, Any],
@@ -338,6 +366,8 @@ class Worker:
         )
         if plan is not None and control:
             return self._control_attempt(claim, done, plan, control, started)
+        if control:
+            return self._control_unbound(claim, done, task, control, started)
         with self.pool.connection() as conn:
             token = budget.issue_credential(
                 conn, claim["trial_id"], claim["attempt_no"], claim["timeout_s"] + 60
@@ -481,6 +511,19 @@ class Worker:
                 claim, plan, bound_score, artifacts, started, ledger, "agent", agent_limits
             )
         assert task is not None
+        self._score_unbound(claim, task, reps, artifacts, state, started, ledger)
+
+    def _score_unbound(
+        self,
+        claim: dict[str, Any],
+        task: Any,
+        reps: list[list[str]],
+        artifacts: dict[str, bytes],
+        state: dict[str, str],
+        started: float,
+        ledger: dict[str, int] | None,
+    ) -> None:
+        spec = claim["spec"]
         # Fresh trusted container; the agent sandbox is already gone (--rm) and shared nothing.
         scorer = DockerScorer(self.scorer_image, int(spec["budgets"]["score_timeout_s"]))
         score = scorer.score(task, Submission(tuple((p, c) for p, c in reps)))
