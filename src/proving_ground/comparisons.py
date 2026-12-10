@@ -168,6 +168,8 @@ def create_comparison(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         )
     except analysis.AnalysisInputError as exc:
         raise RegistryError(f"runs are not comparable: {'; '.join(map(str, exc.issues))}") from exc
+    except ValueError as exc:  # e.g. every pair excluded (all-infra runs): a clean 422, not a 500
+        raise RegistryError(f"runs are not comparable: {exc}") from exc
     mde = importlib.import_module("proving_ground.analysis.power").mde_for_comparison(
         comparison, **mde_assumptions
     )
