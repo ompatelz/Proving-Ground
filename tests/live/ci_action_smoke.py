@@ -41,11 +41,15 @@ def main(out: Path) -> None:
     assert v1["comparison_id"] != v2["comparison_id"]
 
     http = httpx.Client(base_url=API, headers={"Authorization": f"Bearer {READ}"}, timeout=30)
-    runs = http.get("/v1/runs").json()["runs"]
+    all_runs = http.get("/v1/runs").json()["runs"]
+    controls = [r for r in all_runs if r["agent"]["name"].startswith("pg-control-")]
+    assert len(controls) == 2, "seed ran the trusted gold and empty controls"
+    runs = [r for r in all_runs if r not in controls]
     assert len(runs) == 3, f"expected 1 base + 2 candidates, got {len(runs)}"
     assert {r["status"] for r in runs} == {"completed"}
     for v in (v1, v2):
         comp = http.get(f"/v1/comparisons/{v['comparison_id']}").json()
+        assert comp["controls"]["verified"] is True, comp["controls"]
         assert comp["n_pairs"] == 8 and comp["gate"]["verdict"] == v["verdict"] == "inconclusive"
         assert any(r.startswith("design_unsupported") for r in comp["gate"]["reasons"])
     evidence = {
