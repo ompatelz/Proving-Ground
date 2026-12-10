@@ -458,6 +458,45 @@ def check_gate(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _scorer_reruns(conn: Conn, run_id: str) -> dict[str, Any]:
+    """Scorer flakiness from the optional reruns: a trial is flaky when any rerun differs from its
+    authoritative first result in outcome, resolution or per-case statuses."""
+    configured = run_view(conn, run_id)["spec"].get("scorer_reruns", 0)
+    rows = conn.execute(
+        "SELECT t.trial_id, t.task_id, r.resolved AS first_resolved, r.cases AS first_cases,"
+        " s.rerun_no, s.outcome, s.resolved, s.cases FROM scorer_reruns s"
+        " JOIN trials t USING (trial_id) JOIN results r USING (trial_id)"
+        " WHERE t.run_id=%s ORDER BY t.task_id, t.trial_id, s.rerun_no",
+        (run_id,),
+    ).fetchall()
+    trials: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        first = sorted((c["name"], c["status"]) for c in r["first_cases"])
+        t = trials.setdefault(
+            r["trial_id"],
+            {"trial_id": r["trial_id"], "task_id": r["task_id"], "first_resolved": r["first_resolved"],
+             "reruns": [], "flaky": False},
+        )  # fmt: skip
+        differs = (
+            r["resolved"] != r["first_resolved"]
+            or r["outcome"] not in ("completed", "scorer_timeout")
+            or sorted((n, s) for n, s in r["cases"]) != first
+        )
+        t["flaky"] = t["flaky"] or differs
+        t["reruns"].append(
+            {"rerun_no": r["rerun_no"], "outcome": r["outcome"], "resolved": r["resolved"]}
+        )
+    flaky = [t for t in trials.values() if t["flaky"]]
+    return {
+        "configured": configured,
+        "trials_rerun": len(trials),
+        "observations": len(rows),
+        "flaky_trials": len(flaky),
+        "flaky": flaky[:50],
+        "note": "extra scoring passes of the same submission; the first result stays authoritative",
+    }
+
+
 def flakiness_view(conn: Conn, run_id: str, confidence: float) -> dict[str, Any]:
     """Observed outcome consistency (analysis.consistency_summary) plus latency of agent-side trials.
 
@@ -485,6 +524,7 @@ def flakiness_view(conn: Conn, run_id: str, confidence: float) -> dict[str, Any]
         "run_id": run_id,
         "confidence": confidence,
         "consistency": summary,
+        "scorer_reruns": _scorer_reruns(conn, run_id),
         "latency_ms": {
             "n": len(ms),
             "p50": pct(0.5),

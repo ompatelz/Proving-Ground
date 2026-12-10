@@ -14,9 +14,11 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
+from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from proving_ground import bound_exec, budget, leases, patching, sandbox
@@ -96,6 +98,7 @@ class Worker:
         self.proxy_url = proxy_url or os.environ.get("PG_AGENT_PROXY_URL")
         self.scorer_image, self.scorer_timeout = scorer_image, scorer_timeout
         self._image_ids: dict[str, tuple[str, float]] = {}
+        self._pending_reruns: dict[str, list[dict[str, Any]]] = {}
         self.shutdown = threading.Event()
         self._commit = code_commit()
         self._last_sweep = 0.0
@@ -162,6 +165,7 @@ class Worker:
     # -- one attempt ---------------------------------------------------------------------------
     def _infra(self, claim: dict[str, Any], detail: str) -> None:
         detail = sandbox.redact(detail)[:300]  # exception text may carry DSNs, tokens or paths
+        self._pending_reruns.pop(claim["trial_id"], None)
         try:
             with self.pool.connection() as conn:
                 budget.close_attempt(conn, claim["trial_id"], claim["attempt_no"])
@@ -226,6 +230,38 @@ class Worker:
                 claim, "cancelled", None, "run cancelled", [], artifacts, started, ledger
             )
         return self._after_stop(claim, state, started)
+
+    def _rescore(
+        self,
+        claim: dict[str, Any],
+        first: Score,
+        call: Callable[[], Score],
+        state: dict[str, str],
+        secrets: tuple[str, ...],
+    ) -> None:
+        """Optional bounded scorer reruns (run option ``scorer_reruns``, at most 3): score the same
+        frozen submission again in fresh containers and keep the observations next to the result.
+        The first score is and stays authoritative; reruns never change it."""
+        n = int(claim["spec"].get("scorer_reruns", 0))
+        if n <= 0 or first.outcome not in ("completed", "scorer_timeout"):
+            return
+        obs: list[dict[str, Any]] = []
+        for i in range(1, n + 1):
+            if state["hb"] != "ok":
+                break  # cancelled, fenced or shutting down: stop spending scorer time
+            began = time.monotonic()
+            score = call()
+            obs.append(
+                {
+                    "rerun_no": i,
+                    "outcome": score.outcome,
+                    "resolved": score.resolved,
+                    "cases": [[c.name, c.status] for c in score.cases],
+                    "detail": sandbox.redact(score.detail, secrets)[:500],
+                    "duration_ms": int((time.monotonic() - began) * 1000),
+                }
+            )
+        self._pending_reruns[claim["trial_id"]] = obs
 
     def _image_id(self, image: str) -> str:
         """Local image ID the scorer tag resolves to right now ('' if unknown): recorded so a moved
@@ -626,6 +662,15 @@ class Worker:
             )
             if state["hb"] != "ok":
                 return self._after_stop_with(claim, state, artifacts, started, ledger)
+            self._rescore(
+                claim,
+                bound_score,
+                lambda: self._score_bound(
+                    claim, plan, runnable, reps, False, stop, deletions, creations
+                ),
+                state,
+                secrets,
+            )
             bound_score = dataclasses.replace(
                 bound_score, detail=sandbox.redact(bound_score.detail, secrets)
             )
@@ -652,6 +697,8 @@ class Worker:
         # Fresh trusted container; the agent sandbox is already gone (--rm) and shared nothing.
         scorer = DockerScorer(self.scorer_image, int(spec["budgets"]["score_timeout_s"]))
         score = scorer.score(task, Submission(tuple((p, c) for p, c in reps)))
+        submission = Submission(tuple((p, c) for p, c in reps))
+        self._rescore(claim, score, lambda: scorer.score(task, submission), state, secrets)
         score = dataclasses.replace(score, detail=sandbox.redact(score.detail, secrets))
         if state["hb"] == "fenced":
             return  # lost the lease while scoring: the new holder's result is the only one
@@ -735,8 +782,9 @@ class Worker:
             provenance["scorer_image"] = extra["task_image"]
             provenance["scorer_runner_hash"] = bound_exec.RUNNER_HASH
             provenance["scorer_image_id"] = ""  # bound images are digest-pinned
+        reruns = self._pending_reruns.pop(claim["trial_id"], [])
         with self.pool.connection() as conn:
-            leases.complete(
+            outcome = leases.complete(
                 conn,
                 claim["trial_id"],
                 claim["attempt_no"],
@@ -749,3 +797,19 @@ class Worker:
                 {k: v[:1_000_000] for k, v in artifacts.items()},
                 int((time.monotonic() - started) * 1000),
             )
+            if outcome == "recorded":  # append-only observations beside the authoritative result
+                for o in reruns:
+                    conn.execute(
+                        "INSERT INTO scorer_reruns (trial_id, rerun_no, outcome, resolved, cases,"
+                        " detail, duration_ms) VALUES (%s,%s,%s,%s,%s,%s,%s)"
+                        " ON CONFLICT DO NOTHING",
+                        (
+                            claim["trial_id"],
+                            o["rerun_no"],
+                            o["outcome"],
+                            o["resolved"],
+                            Jsonb(o["cases"]),
+                            o["detail"],
+                            o["duration_ms"],
+                        ),
+                    )

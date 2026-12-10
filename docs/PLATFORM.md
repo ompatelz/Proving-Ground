@@ -212,6 +212,16 @@ them and pins it in the stored check; responses label it with `mde.assumption_so
 that declares none leaves the MDE `unavailable` ("assumption_required"): nothing is guessed or derived
 from the data. The numbers are only as good as the declared assumptions; there is no pilot-derived default.
 
+**Scorer reruns (F18).** `POST /v1/runs` accepts `scorer_reruns` (integer 0-3, default 0). When set,
+the worker scores each completed trial's frozen submission up to that many extra times in fresh
+containers and stores the observations append-only in `scorer_reruns`; the first score remains the
+authoritative result and nothing about it changes. A trial is flagged flaky when a rerun differs in
+outcome, resolution or per-case statuses. Reruns cost scorer wall time only (each bounded by the
+normal scorer timeout, stopped on cancel/shutdown; control runs and infra failures are not rerun) and
+no provider spend. `GET /v1/runs/{id}/flakiness` returns a `scorer_reruns` block (configured,
+trials_rerun, observations, flaky_trials, flaky list). Flakiness detected this way is evidence about
+the scorer, not a correction applied to metrics. A hostile submission can still make every pass agree.
+
 **Flakiness.** `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` and p50/p95
 latency; trial detail carries `analysis_tags` (status-derived; traces have no tool events yet).
 
