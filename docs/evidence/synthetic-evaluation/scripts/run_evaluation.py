@@ -34,7 +34,8 @@ def post(path: str, body: dict) -> dict:
     return r.json()
 
 
-post("/v1/suites/import", syn.import_body())
+post("/v1/suites/import", syn.import_body(controls_policy="required"))
+syn.run_trusted_controls(http, timeout_s=a.timeout)  # server-run gold/empty controls
 common = {"image": "python:3.12-slim", "model": syn.MODEL, "source_revision": "synthetic"}
 base_agent = post(
     "/v1/agents",
