@@ -100,6 +100,9 @@ uv run proving-ground worker --slots 4                # leave running in its own
 
 ### 5. Run the synthetic demo (three mock agents, four synthetic tasks)
 
+The [end-to-end evaluation walkthrough](docs/evidence/synthetic-evaluation/README.md) includes
+a recorded synthetic comparison and the exports needed to recompute it offline.
+
 ```powershell
 $env:PG_API_TOKEN = "<PG_API_TOKEN from .env>"
 uv run proving-ground demo --api http://127.0.0.1:8000     # writes artifacts/platform-demo.json

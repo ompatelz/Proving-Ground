@@ -1,0 +1,104 @@
+{
+  "schema": "pg-evidence-outcome/1",
+  "synthetic": true,
+  "claim_scope": "harness validation on a 4-task synthetic suite with a naive replay agent vs a gold-patch mock agent; NOT a measure of any real agent",
+  "revision": "5955ad4927f531cb8b5fb3e4bc88eed7dcbac667 (origin/main, clean worktree)",
+  "date": "2026-12-10",
+  "suite": {
+    "id": "synthetic",
+    "version": "synthetic-v1",
+    "tasks": 4,
+    "seeds": [
+      0,
+      1,
+      2
+    ]
+  },
+  "agents": {
+    "base": "naive-baseline/1 (adapter naive, cassette replay)",
+    "candidate": "mock-gold/1 (adapter mock, gold patches)"
+  },
+  "runs": {
+    "base": {
+      "run_id": "4936a7a80de8427c83754d38c3fd907f",
+      "summary": {
+        "agent_side_trials": 12,
+        "excluded": {},
+        "resolved": 6,
+        "unfinished": 0
+      }
+    },
+    "candidate": {
+      "run_id": "c5b15df76ffe43feae22928a2c0e6c27",
+      "summary": {
+        "agent_side_trials": 12,
+        "excluded": {},
+        "resolved": 12,
+        "unfinished": 0
+      }
+    }
+  },
+  "comparison": {
+    "comparison_id": "0128e65bc79a4a302f75f9d750266c49",
+    "matched_set_hash": "31e9dbf37c5d43f9f1aa8be551dd4a10c4862ad0074086fc8b251217b38b1223",
+    "n_pairs": 12,
+    "paired_table": {
+      "both": 6,
+      "neither": 0,
+      "only_base": 0,
+      "only_candidate": 6
+    },
+    "method": {
+      "name": "task_cluster_t_interval",
+      "version": "pg-analysis/1"
+    },
+    "estimate_task_mean_diff": {
+      "diff": 0.5,
+      "high": 1.1793575062919268,
+      "level": 0.9,
+      "low": -0.17935750629192682
+    },
+    "design_support": {
+      "design": "repeated_seed",
+      "reasons": [
+        "unvalidated_small_sample: 4 tasks < 40"
+      ],
+      "supported": false,
+      "validated_confidence_levels": [
+        0.9
+      ],
+      "version": "design-validity/2"
+    },
+    "mde": {
+      "status": "unavailable",
+      "reason": "assumption_required: task_concentration and effect_sd"
+    },
+    "cost_delta_per_resolved_usd": -0.0005115,
+    "flips": [
+      {
+        "task_id": "syn-reverse",
+        "direction": "fixed",
+        "base_solved": 0,
+        "candidate_solved": 3,
+        "seeds": 3
+      },
+      {
+        "task_id": "syn-clamp",
+        "direction": "fixed",
+        "base_solved": 0,
+        "candidate_solved": 3,
+        "seeds": 3
+      }
+    ],
+    "gate": null
+  },
+  "reproduction": {
+    "script": "scripts/reproduce_comparison.py",
+    "result": "all 6 checks passed; tampered-copy negative control fails 3 checks"
+  },
+  "cost": {
+    "paid_provider_calls": 0,
+    "provider": "cassette replay",
+    "hosted_resources": 0
+  }
+}
