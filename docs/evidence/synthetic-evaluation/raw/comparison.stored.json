@@ -1,0 +1,479 @@
+{
+  "analysis": {
+    "analysis_version": "pg-analysis/1",
+    "base": {
+      "n_pairs": 12,
+      "pass_rate": 0.5,
+      "resolved": 6,
+      "wilson_ci": null
+    },
+    "bootstrap": {
+      "resamples": 2000,
+      "seed": 0,
+      "unit": "task"
+    },
+    "candidate": {
+      "n_pairs": 12,
+      "pass_rate": 1.0,
+      "resolved": 12,
+      "wilson_ci": null
+    },
+    "confidence": 0.9,
+    "cost": {
+      "complete": true,
+      "conditioning": "zero-success resamples dropped; see undefined_resample_fraction",
+      "interval_method": "task_cluster_expanded_percentile_bootstrap",
+      "metrics": {
+        "cost_per_resolved_base": {
+          "ci": [
+            0.000285,
+            0.001095
+          ],
+          "estimate": 0.0005565,
+          "undefined_resample_fraction": 0.06399999999999995
+        },
+        "cost_per_resolved_candidate": {
+          "ci": [
+            4.5e-05,
+            4.5e-05
+          ],
+          "estimate": 4.5e-05,
+          "undefined_resample_fraction": 0.0
+        },
+        "cost_per_resolved_ratio": {
+          "ci": [
+            0.0410958904109589,
+            0.15789473684210528
+          ],
+          "estimate": 0.08086253369272238,
+          "undefined_resample_fraction": 0.06399999999999995
+        },
+        "cost_per_trial_base": {
+          "ci": [
+            0.000255,
+            0.000312
+          ],
+          "estimate": 0.00027825,
+          "undefined_resample_fraction": 0.0
+        },
+        "cost_per_trial_candidate": {
+          "ci": [
+            4.5e-05,
+            4.5e-05
+          ],
+          "estimate": 4.5e-05,
+          "undefined_resample_fraction": 0.0
+        },
+        "cost_per_trial_diff": {
+          "ci": [
+            -0.000267,
+            -0.00021
+          ],
+          "estimate": -0.00023324999999999998,
+          "undefined_resample_fraction": 0.0
+        }
+      },
+      "n_pairs_cost_missing": 0,
+      "n_pairs_with_cost": 12,
+      "undefined_reasons": {},
+      "validation": {
+        "reasons": [
+          "unvalidated_small_sample: 4 tasks < 40",
+          "too_few_successes: base/candidate < 20 resolved (ratio bootstrap is conditioned on resamples with successes)"
+        ],
+        "supported": false,
+        "validated_confidence_levels": [
+          0.9
+        ],
+        "version": "design-validity/2"
+      }
+    },
+    "design": {
+      "n_pairs": 12,
+      "n_tasks": 4,
+      "seeds_per_task": [
+        3,
+        3
+      ],
+      "single_seed_per_task": false
+    },
+    "design_support": {
+      "design": "repeated_seed",
+      "reasons": [
+        "unvalidated_small_sample: 4 tasks < 40"
+      ],
+      "supported": false,
+      "validated_confidence_levels": [
+        0.9
+      ],
+      "version": "design-validity/2"
+    },
+    "estimate": {
+      "bootstrap_ci_degenerate": false,
+      "bootstrap_ci_role": "descriptive_only_not_validated_for_gating",
+      "bootstrap_ci_secondary": [
+        0.0,
+        1.0
+      ],
+      "ci": [
+        -0.17935750629192682,
+        1.1793575062919268
+      ],
+      "confidence": 0.9,
+      "difference": 0.5,
+      "interval_degenerate": false,
+      "method": "task_cluster_t_interval",
+      "p_value_two_sided": null
+    },
+    "exclusions": {
+      "excluded_fraction": 0.0,
+      "items": [],
+      "n_excluded": 0,
+      "n_expected_pairs": 12
+    },
+    "flips": {
+      "improved": 2,
+      "regressed": 0,
+      "unchanged": 2
+    },
+    "kind": "observed",
+    "matched_set_hash": "31e9dbf37c5d43f9f1aa8be551dd4a10c4862ad0074086fc8b251217b38b1223",
+    "paired_table": {
+      "base_only": 0,
+      "both": 6,
+      "candidate_only": 6,
+      "neither": 0
+    },
+    "schema": "pg-comparison/1",
+    "tasks": [
+      {
+        "base_resolved": 3,
+        "base_trial_ids": [
+          "ec05b75997dea2c95c077c4897aa93a25d2ed7a2767d8602c2b17d5d183df439",
+          "bb5af0d5cd740babee721865a056206d4e207852b306ebcaa732c11d57bad6c4",
+          "96e27c2ee5692f98bdd6d27776c423c7140b9081c1138098d095f5be52cdf6d7"
+        ],
+        "candidate_resolved": 3,
+        "candidate_trial_ids": [
+          "af60154e7a7c5c4001b32736630d0da5863845ef47e44b2cb493c3925a30c72f",
+          "b68f646483cc30e30bac39698203e62135d4ace55f6040cae7159f9c0d0d979e",
+          "2033b400bc13393e51e9837e7a8c6da025c2547dbc617617fbe7a9d3fb9d5399"
+        ],
+        "change": "unchanged",
+        "n_pairs": 3,
+        "task_hash": "1709894f249795cd6aab50bb1a7dd54f3dab0fd513dbffe4f2622a7a4ab3a015"
+      },
+      {
+        "base_resolved": 3,
+        "base_trial_ids": [
+          "3b2efd9604c784a51dccca89f53d31a4d083d913c4b3620a7664cc1bfc8a3555",
+          "a4acebd6844438fe174e4f23d93e51e565bf6bcbe93b87b96ce312875743e52e",
+          "edce38ff452f7ae41de2bb26498f457c0df2086a5813612b48a47bd241842898"
+        ],
+        "candidate_resolved": 3,
+        "candidate_trial_ids": [
+          "030aa11873da9ae7536d12b12bd4636d507179d3e82b6f09854db35cd2971aa8",
+          "7280b77845deac6eb4afb62a1a65c87421f567108337aa94db1e705e64dc8309",
+          "61b6cb2fb35ecf682284dad249fc1dbdd369c9a19a406db1cefc7dc10662d809"
+        ],
+        "change": "unchanged",
+        "n_pairs": 3,
+        "task_hash": "1afe9e586504ed1de2a4a899a0a5dcba3af5c866f6a802ca6c65ac31bb9f876b"
+      },
+      {
+        "base_resolved": 0,
+        "base_trial_ids": [
+          "087f3d9c019b505f6bfd41fda24343e7bebd6150344a1e9ab7b2b3dfcd6c2f10",
+          "22bf10deb76c250688250489432478483d52dd0ce4344df2921991ec123ff6ba",
+          "9aa154c480848a6e952114d46909130dbb594047b4ab58fc5429ce425f2985a8"
+        ],
+        "candidate_resolved": 3,
+        "candidate_trial_ids": [
+          "446c15408632c16de3795b74d37c63ab7d92e8d36d38dfb27ae7bc93520efa7e",
+          "ad3a55929c470668eb0c6d590e5d40b814a097faccaee24ebd5656ec43b95d06",
+          "e3eb498526b355bc14e5b897c1b4bf54836d3f5b143b6e0b7856a286975fddae"
+        ],
+        "change": "improved",
+        "n_pairs": 3,
+        "task_hash": "2d255d38502db7cba055c472f1786df95eb228c31ec527f144996c466511def8"
+      },
+      {
+        "base_resolved": 0,
+        "base_trial_ids": [
+          "5811dc9f949ca2ca7388405fcfb6700ecb2c970cddf5537eb3cadb282c190100",
+          "04286e7d8b1e78e02ed61ba87f6625539d2c4fba1c609573983ec81183c47c40",
+          "e989fba93b8df57e4dcde4f3a1fbf54656c5b987c7ebea5ac956611c5e4093c1"
+        ],
+        "candidate_resolved": 3,
+        "candidate_trial_ids": [
+          "f6676240a7fa9dbe566a329f8c0a36b9ae93e83b97749afcc0f5d47c97cc16c4",
+          "7be6dc3b5a1e808d48346813b41fa6f7966b1ae0ce758ee6eabaa5d1d03a8553",
+          "fc55bdaf44aea58a5acefbc7d9fa2910b4b12416615c9c9e756fa176493a463d"
+        ],
+        "change": "improved",
+        "n_pairs": 3,
+        "task_hash": "6c34eb3e97705b71955131f19970b4f846bc13290f4e7bf4d27735a458eb136c"
+      }
+    ],
+    "wilson_note": "Wilson assumes independent trials; null when tasks have repeated seeds"
+  },
+  "base": {
+    "agent": {
+      "agent_id": "0d3fc688328876e22cad84fe9e3677c6a81074ee7fb84d7621c22b5bdf4dc62f",
+      "git_sha": "synthetic",
+      "model": "mock-model",
+      "name": "naive-baseline",
+      "version": "1"
+    },
+    "analysis_version": "none",
+    "cache_identity": null,
+    "cancel_requested": false,
+    "concurrency": 4,
+    "created_at": "2026-12-10T10:12:03.952702+00:00",
+    "label": "naive-baseline@1",
+    "max_attempts": 3,
+    "progress": {
+      "cancelled": 0,
+      "completed": 12,
+      "failed": 0,
+      "queued": 0,
+      "running": 0,
+      "total": 12
+    },
+    "request_id": "evid1-base",
+    "run_id": "4936a7a80de8427c83754d38c3fd907f",
+    "schema_version": 1,
+    "scorer_version": "docker-unittest-runner",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "spec": {
+      "analysis_version": "none",
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "limits": {
+        "cpus": 1.0,
+        "memory_mb": 256,
+        "pids": 64
+      },
+      "scorer_version": "docker-unittest-runner",
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "task_ids": [
+        "syn-add",
+        "syn-clamp",
+        "syn-even",
+        "syn-reverse"
+      ]
+    },
+    "status": "completed",
+    "suite": {
+      "hash": "8f07c8880336ab38e8c29b872e0eba1d5486639561b43dad19d06b2abb7173d1",
+      "provenance": {
+        "acquired_on": "generated",
+        "exclusion_rationale": "none",
+        "source": "proving-ground synthetic harness suite",
+        "terms_review": "not applicable: original synthetic code"
+      },
+      "suite_id": "synthetic",
+      "task_count": 4,
+      "version": "synthetic-v1"
+    },
+    "summary": {
+      "agent_failures": 6,
+      "cost_per_resolved_usd": 0.0005565,
+      "cost_per_trial_usd": 0.00027825,
+      "infra_failures": 0,
+      "interval_method": "wilson",
+      "level": 0.95,
+      "n_trials": 12,
+      "rate": 0.5,
+      "rate_high": 0.7462184038374761,
+      "rate_low": 0.25378159616252394,
+      "reserved_usd": 0.0,
+      "resolved": 6,
+      "retries": 0,
+      "run_cost_cap_usd": 1.0,
+      "spent_usd": 0.003339,
+      "tokens": 741
+    },
+    "synthetic": true
+  },
+  "base_run_id": "4936a7a80de8427c83754d38c3fd907f",
+  "candidate": {
+    "agent": {
+      "agent_id": "f49781d1443902ebfc66fd8c711c8f66b2bf84b4de6caf1e7ce75e66277bc984",
+      "git_sha": "synthetic",
+      "model": "mock-model",
+      "name": "mock-gold",
+      "version": "1"
+    },
+    "analysis_version": "none",
+    "cache_identity": null,
+    "cancel_requested": false,
+    "concurrency": 4,
+    "created_at": "2026-12-10T10:12:03.985456+00:00",
+    "label": "mock-gold@1",
+    "max_attempts": 3,
+    "progress": {
+      "cancelled": 0,
+      "completed": 12,
+      "failed": 0,
+      "queued": 0,
+      "running": 0,
+      "total": 12
+    },
+    "request_id": "evid1-candidate",
+    "run_id": "c5b15df76ffe43feae22928a2c0e6c27",
+    "schema_version": 1,
+    "scorer_version": "docker-unittest-runner",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "spec": {
+      "analysis_version": "none",
+      "budgets": {
+        "agent_timeout_s": 60.0,
+        "per_run_usd": 1.0,
+        "per_trial_tokens": 5000.0,
+        "per_trial_usd": 0.05,
+        "score_timeout_s": 30.0
+      },
+      "limits": {
+        "cpus": 1.0,
+        "memory_mb": 256,
+        "pids": 64
+      },
+      "scorer_version": "docker-unittest-runner",
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "task_ids": [
+        "syn-add",
+        "syn-clamp",
+        "syn-even",
+        "syn-reverse"
+      ]
+    },
+    "status": "completed",
+    "suite": {
+      "hash": "8f07c8880336ab38e8c29b872e0eba1d5486639561b43dad19d06b2abb7173d1",
+      "provenance": {
+        "acquired_on": "generated",
+        "exclusion_rationale": "none",
+        "source": "proving-ground synthetic harness suite",
+        "terms_review": "not applicable: original synthetic code"
+      },
+      "suite_id": "synthetic",
+      "task_count": 4,
+      "version": "synthetic-v1"
+    },
+    "summary": {
+      "agent_failures": 0,
+      "cost_per_resolved_usd": 4.5e-05,
+      "cost_per_trial_usd": 4.5e-05,
+      "infra_failures": 0,
+      "interval_method": "wilson",
+      "level": 0.95,
+      "n_trials": 12,
+      "rate": 1.0,
+      "rate_high": 1.0,
+      "rate_low": 0.7575059904469021,
+      "reserved_usd": 0.0,
+      "resolved": 12,
+      "retries": 0,
+      "run_cost_cap_usd": 1.0,
+      "spent_usd": 0.00054,
+      "tokens": 84
+    },
+    "synthetic": true
+  },
+  "candidate_run_id": "c5b15df76ffe43feae22928a2c0e6c27",
+  "comparison_id": "0128e65bc79a4a302f75f9d750266c49",
+  "cost": {
+    "complete": true,
+    "delta_per_resolved_usd": -0.0005115
+  },
+  "created_at": "2026-12-10T10:13:21.877754+00:00",
+  "design_support": {
+    "design": "repeated_seed",
+    "reasons": [
+      "unvalidated_small_sample: 4 tasks < 40"
+    ],
+    "supported": false,
+    "validated_confidence_levels": [
+      0.9
+    ],
+    "version": "design-validity/2"
+  },
+  "estimate": {
+    "diff": 0.5,
+    "high": 1.1793575062919268,
+    "level": 0.9,
+    "low": -0.17935750629192682
+  },
+  "excluded": [],
+  "flip_rule": "task flips when its pass fraction over the paired seeds changes; fixed = candidate higher, broken = lower",
+  "flips": [
+    {
+      "base_solved": 0,
+      "base_trial_id": "087f3d9c019b505f6bfd41fda24343e7bebd6150344a1e9ab7b2b3dfcd6c2f10",
+      "candidate_solved": 3,
+      "candidate_trial_id": "446c15408632c16de3795b74d37c63ab7d92e8d36d38dfb27ae7bc93520efa7e",
+      "direction": "fixed",
+      "seeds": 3,
+      "task_id": "syn-reverse"
+    },
+    {
+      "base_solved": 0,
+      "base_trial_id": "5811dc9f949ca2ca7388405fcfb6700ecb2c970cddf5537eb3cadb282c190100",
+      "candidate_solved": 3,
+      "candidate_trial_id": "f6676240a7fa9dbe566a329f8c0a36b9ae93e83b97749afcc0f5d47c97cc16c4",
+      "direction": "fixed",
+      "seeds": 3,
+      "task_id": "syn-clamp"
+    }
+  ],
+  "gate": null,
+  "matched_set_hash": "31e9dbf37c5d43f9f1aa8be551dd4a10c4862ad0074086fc8b251217b38b1223",
+  "mde": {
+    "alpha": null,
+    "assumptions": null,
+    "baseline_rate": null,
+    "design": null,
+    "n": null,
+    "note": null,
+    "power": null,
+    "reason": "assumption_required: task_concentration and effect_sd",
+    "status": "unavailable",
+    "value": null
+  },
+  "method": {
+    "name": "task_cluster_t_interval",
+    "version": "pg-analysis/1"
+  },
+  "n_pairs": 12,
+  "p_value": null,
+  "schema_version": 1,
+  "synthetic": true,
+  "table": {
+    "both": 6,
+    "neither": 0,
+    "only_base": 0,
+    "only_candidate": 6
+  }
+}
