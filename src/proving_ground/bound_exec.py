@@ -19,7 +19,7 @@ from importlib import resources
 from typing import Any
 
 from proving_ground import sandbox
-from proving_ground.binding import evaluate_cases
+from proving_ground.binding import MAX_LIMITS, check_limits, evaluate_cases
 from proving_ground.scorer import CaseResult, Score
 
 RUNNER_SOURCE = (
@@ -82,6 +82,7 @@ def _run(
     user: str,
     read_only: bool,
     max_line: int,
+    workspace_mb: int | None,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """(result, outcome, log tail): result is the runner's JSON line or None."""
     marker = f"PG_BOUND:{uuid.uuid4().hex}:"
@@ -100,6 +101,7 @@ def _run(
         read_only=read_only,
         user=user,
         max_line=max_line,
+        workspace_mb=workspace_mb,
     )
     if run.outcome != "exited" or not run.result_lines:
         return None, run.outcome, run.log_tail
@@ -113,7 +115,10 @@ def _run(
 def export_repo(
     image: str, *, name: str, labels: dict[str, str], plan: dict[str, Any], stop: threading.Event
 ) -> Exported:
-    limits = _limits(plan)
+    try:
+        limits = effective_limits(plan)
+    except ValueError as exc:
+        return Exported({}, f"scorer_error: {exc}")
     result, outcome, tail = _run(
         image,
         {"mode": "export", "repo_root": REPO_ROOT},
@@ -125,6 +130,7 @@ def export_repo(
         user="65534:65534",
         read_only=True,
         max_line=EXPORT_LINE,
+        workspace_mb=None,
     )
     if result is None or not isinstance(result.get("files"), dict) or not result["files"]:
         why = result.get("error") if result else outcome
@@ -135,12 +141,17 @@ def export_repo(
     return Exported(files)
 
 
-def _limits(plan: dict[str, Any]) -> dict[str, Any]:
+def effective_limits(plan: dict[str, Any]) -> dict[str, Any]:
     lim = plan["limits"]
+    check_limits(lim)
+    memory = min(int(lim["memory_mb"]), MAX_LIMITS["memory_mb"])
     return {
-        "memory_mb": max(64, min(int(lim["memory_mb"]), 4096)),
-        "cpus": max(0.1, min(float(lim["cpu_count"]), 4.0)),
-        "pids": max(8, min(int(lim["pids"]), 1024)),
+        "memory_mb": memory,
+        "cpus": min(float(lim["cpu_count"]), MAX_LIMITS["cpu_count"]),
+        "pids": min(int(lim["pids"]), MAX_LIMITS["pids"]),
+        # writable scratch is a tmpfs counted against memory; keep it below the memory cap so a
+        # runaway writer gets ENOSPC rather than an OOM kill
+        "workspace_mb": max(16, memory // 2),
     }
 
 
@@ -160,9 +171,14 @@ def score_bound(
 
     ``outcome`` is one of completed/scorer_timeout/invalid_submission/infra_error or, for
     unusable trusted material, scorer_error (the worker maps it to an excluded status)."""
+    try:
+        limits = effective_limits(plan)
+    except ValueError as exc:
+        return Score("scorer_error", None, str(exc)), ""
     request = {
         "mode": "score",
         "repo_root": REPO_ROOT,
+        "workspace": "/work",
         "replacements": replacements or [],
         "submission_patch": hidden["gold_patch"] if gold else None,
         "test_patch": hidden["test_patch"],
@@ -176,12 +192,13 @@ def score_bound(
         request,
         name=name,
         labels=labels,
-        limits=_limits(plan),
+        limits=limits,
         timeout_s=timeout_s + 30,
         stop=stop,
-        user="0:0",  # caps dropped; the repo tree in the image is root-owned and must be writable
-        read_only=False,
+        user="65534:65534",  # read-only root; only /tmp and the sized /work tmpfs are writable
+        read_only=True,
         max_line=sandbox.MAX_RESULT_LINE,
+        workspace_mb=limits["workspace_mb"],
     )
     if result is None:
         if outcome == "timeout":
@@ -196,6 +213,9 @@ def score_bound(
     if result.get("timeout"):
         return Score("scorer_timeout", None, "scoring command exceeded its time limit"), ""
     log = str(result.get("log", ""))[-1500:]
+    exit_code = result.get("exit")
+    if exit_code != 0:  # a crashed, killed or failing scorer can never resolve, whatever it wrote
+        return Score("completed", False, f"scoring command exit={exit_code}; log: {log[-400:]}"), ""
     try:
         verdict = evaluate_cases(
             plan["scoring"]["fail_to_pass"], plan["scoring"]["pass_to_pass"], result.get("cases")

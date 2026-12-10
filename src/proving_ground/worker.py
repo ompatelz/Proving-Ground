@@ -25,6 +25,13 @@ from proving_ground.manifests import loads_task
 from proving_ground.scorer import RUNNER_HASH, DockerScorer, Score
 
 
+def _safe_limits(plan: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        return bound_exec.effective_limits(plan)
+    except ValueError:
+        return None  # legacy plan below the supported minimum: already reported as scorer_error
+
+
 def code_commit() -> str:
     if os.environ.get("PG_CODE_COMMIT"):
         return os.environ["PG_CODE_COMMIT"]
@@ -160,6 +167,14 @@ class Worker:
 
         threading.Thread(target=beat, daemon=True).start()
 
+    @staticmethod
+    def _resolve_plan_image(plan: dict[str, Any]) -> tuple[str | None, str]:
+        """The effective image is always the task image; a plan naming a different scorer image
+        (legacy metadata binding) is refused instead of silently running something else."""
+        if plan["scorer"].get("image") not in (None, plan["image"]):
+            return None, "plan declares a scorer image different from the executed task image"
+        return bound_exec.resolve_image(plan["image"], plan["base_commit"])
+
     def _after_stop(self, claim: dict[str, Any], state: dict[str, str], started: float) -> None:
         if state["hb"] == "shutdown":
             return self._infra(claim, "worker shutdown")
@@ -193,7 +208,7 @@ class Worker:
         submits nothing; both are scored exactly like an agent submission."""
         stop, state = threading.Event(), {"hb": "ok"}
         self._heartbeat(claim, done, stop, state)
-        runnable, why = bound_exec.resolve_image(plan["image"], plan["base_commit"])
+        runnable, why = self._resolve_plan_image(plan)
         if runnable is None:
             return self._finish(claim, "scorer_error", None, why, [], {}, started)
         score = self._score_bound(claim, plan, runnable, None, control == "gold", stop)
@@ -257,6 +272,8 @@ class Worker:
             "task_image": plan["image"],
             "bound_scorer": plan["scorer"],
             "submission_role": role,
+            "effective_image": plan["image"],
+            "effective_limits": _safe_limits(plan),
         }
         if score.outcome == "infra_error":
             return self._infra(claim, score.detail)
@@ -344,7 +361,7 @@ class Worker:
                 }
             )
         else:
-            resolved, why = bound_exec.resolve_image(plan["image"], plan["base_commit"])
+            resolved, why = self._resolve_plan_image(plan)
             if resolved is None:
                 return self._finish(claim, "scorer_error", None, why, [], {}, started)
             runnable = resolved
@@ -357,6 +374,8 @@ class Worker:
             )
             if state["hb"] != "ok":
                 return self._after_stop(claim, state, started)
+            if exported.error.startswith("scorer_error:"):
+                return self._finish(claim, "scorer_error", None, exported.error, [], {}, started)
             if exported.error:
                 return self._infra(claim, exported.error)
             bundle = json.dumps(

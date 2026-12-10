@@ -165,6 +165,7 @@ def run_agent(
     read_only: bool = True,
     user: str = "65534:65534",
     max_line: int = MAX_RESULT_LINE,
+    workspace_mb: int | None = None,
 ) -> AgentRun:
     argv = [
         "docker",
@@ -184,6 +185,7 @@ def run_agent(
         f"--cpus={limits['cpus']}",
         f"--pids-limit={limits['pids']}",
         "--tmpfs=/tmp:rw,noexec,nosuid,size=32m",
+        *([f"--tmpfs=/work:rw,nosuid,size={workspace_mb}m"] if workspace_mb else []),
         "--workdir=/tmp",
         "--env",
         "HOME=/tmp",

@@ -14,11 +14,15 @@ Honest limit: the command under test runs in this same container, so hostile rep
 forge the result line. The threat model is cooperative or merely buggy agents.
 """
 
+import collections
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 
 MARKER = os.environ["PG_AGENT_MARKER"]
@@ -232,23 +236,54 @@ def patch_targets(text):
 
 
 def run_shell(command, cwd, timeout, env):
+    """Run ``sh -c``; keep only a fixed-size output tail while it runs and kill the whole process
+    group on timeout. Returns (exit code or None on timeout, tail bytes)."""
+    proc = subprocess.Popen(
+        ["sh", "-c", command],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    tail, size = collections.deque(), [0]
+
+    def drain():
+        while True:
+            chunk = proc.stdout.read1(65536)
+            if not chunk:
+                return
+            tail.append(chunk)
+            size[0] += len(chunk)
+            while size[0] > 2 * LOG_TAIL and len(tail) > 1:
+                size[0] -= len(tail.popleft())
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    timed_out = False
     try:
-        proc = subprocess.run(
-            ["sh", "-c", command],
-            cwd=cwd,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=max(timeout, 1),
-        )
-    except subprocess.TimeoutExpired as err:
-        return None, (err.stdout or b"")[-LOG_TAIL:]
-    return proc.returncode, proc.stdout[-LOG_TAIL:]
+        proc.wait(timeout=max(timeout, 1))
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.wait()
+    reader.join(5)
+    data = b"".join(tail)[-LOG_TAIL:]
+    return (None if timed_out else proc.returncode), data
 
 
 def score(req):
-    root = os.path.realpath(req["repo_root"])
+    # The image root is read-only: work on a copy inside the size-capped tmpfs workspace.
+    root = os.path.join(req["workspace"], "repo")
+    try:
+        shutil.copytree(os.path.realpath(req["repo_root"]), root, symlinks=True)
+    except (OSError, shutil.Error) as err:
+        raise Broken("repository does not fit the scoring workspace: %s" % err)
+    root = os.path.realpath(root)
     deadline = time.monotonic() + req["timeout_s"]
     reps = req.get("replacements") or []
     submission_patch = req.get("submission_patch")
@@ -276,7 +311,9 @@ def score(req):
         write_text(safe_path(root, rel), content)
     if test_patch:
         apply_patch(root, test_patch, Broken)
-    env = dict(os.environ, PG_CASES="/tmp/pg_cases.json", HOME="/tmp", PYTHONDONTWRITEBYTECODE="1")
+    env = dict(
+        os.environ, PG_CASES="/tmp/pg_cases.json", PG_REPO=root, HOME="/tmp", PYTHONDONTWRITEBYTECODE="1"
+    )
     for key in list(env):
         if key.startswith("PG_AGENT") or key.startswith("PG_PROXY"):
             del env[key]

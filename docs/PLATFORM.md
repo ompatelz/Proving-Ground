@@ -91,7 +91,8 @@ model selects. Unkeyed hashes prove consistency, not authorship: the write token
 **Execution of bound tasks** (`bound_exec.py`, `agent_runtime/bound_runner.py`). Image contract:
 the task image has `python3`, the repository at `/repo` checked out at the plan's base commit, and
 the label `pg.base_commit=<sha>`; the trusted scoring command and its tooling must live *outside*
-`/repo` (agents can overwrite repo files). The image reference must resolve locally (never pulled)
+the repo (agents can overwrite repo files) and must locate the repository via the `PG_REPO`
+environment variable / current directory, not a hard-coded `/repo`. The image reference must resolve locally (never pulled)
 to the pinned digest and label, otherwise the trial is `scorer_error`, not an agent failure.
 1. Export: a no-network container (non-root, read-only, caps dropped, plan limits) lists the repo's
    text files (<=2000 files, <=8 MB, <=256 KB each) and the worker builds the agent bundle from them
@@ -99,14 +100,25 @@ to the pinned digest and label, otherwise the trial is `scorer_error`, not an ag
 2. Agent: unchanged sandbox and budget proxy. The submission is full-file replacements of existing
    or new paths (`replacements`); unified-diff submissions are not accepted. Paths that are
    unsafe, under `.git`, symlinks or outside the repo make the trial `agent_error`.
-3. Score: a *fresh* no-network container from the same image (root with all caps dropped, since the
-   repo tree is root-owned; no mounts) applies the replacements, then restores the files the hidden
-   tests touch, writes the hidden `test_files`/applies `test_patch`, runs the setup steps and the
-   trusted command, which must write a JSON list of `{name, status}` to `$PG_CASES`. Names must
-   equal the plan's F2P/P2P identifiers (a log parser for a real harness is the scorer's job).
-4. Verdict: `binding.evaluate_cases` - resolved only if every F2P and P2P case is present and
-   `passed`. Missing, skipped, errored, duplicate or malformed reports are never success.
-`scorer.image` is recorded provenance; scoring runs in the task image. Hostile repository code
+3. Score: a *fresh* container from the same image: no network, no host mounts, all caps dropped,
+   non-root (uid 65534), **read-only root filesystem**, memory/CPU/PID caps from the plan. The only
+   writable places are a 32 MB `/tmp` and a `/work` tmpfs sized `max(16, memory_mb/2)` MB (below the
+   memory cap, so runaway writes hit ENOSPC, not an OOM kill). The runner copies the repo into
+   `/work/repo` (a repo that does not fit is a `scorer_error`), applies the replacements, restores
+   the files the hidden tests touch, writes the hidden `test_files`/applies `test_patch`, runs the
+   setup steps (workspace-local only: the root is read-only) and the trusted command with
+   `PG_REPO`, `PG_CASES` set. Output is drained into a fixed 6 KB tail and the command's process
+   group is killed on timeout. The command must write a JSON list of `{name, status}` to
+   `$PG_CASES`; names must equal the plan's F2P/P2P identifiers (a log parser for a real harness
+   is the scorer's job).
+4. Verdict: resolved only if the scoring command exited 0 **and** `binding.evaluate_cases` finds
+   every F2P and P2P case present and `passed`. A nonzero exit or signal kill, and missing,
+   skipped, errored, duplicate or malformed reports, are never success.
+Scoring always runs in the task image. A binding may omit `scorer.image` or set it equal to the task
+image (bind otherwise returns 422); the plan records the effective image. Task limits below the
+supported minimum (memory 64 MB, 8 PIDs, 0.1 CPU, 1 s) are rejected at bind time and again at
+execution (`scorer_error`); limits above the server ceilings (4096 MB, 4 CPUs, 1024 PIDs) are
+lowered and the effective limits are stored in each result's provenance. Hostile repository code
 shares the container with the scoring command and could forge the case report: the threat model is
 cooperative or merely buggy agents, not an adversary that has code execution in the scorer. The
 unified-diff applier is strict (text only, exact context, no renames or binary hunks).
@@ -125,3 +137,7 @@ latency; trial detail carries `analysis_tags` (status-derived; traces have no to
 ## Known gaps
 No SWE-bench result has been produced: execution is tested only on a locally built synthetic repo image, there is no log-parser scorer for real harness output, and the scorer shares a container with the code under test. Agents see at most 8 MB / 2000 text files of a repo, submit full-file replacements only and receive no diff of the original in trial detail. Static bearer
 tokens only; real-provider path never run against a real API; worker not containerized.
+
+Known limitation: `leases.claim` uses `FOR UPDATE SKIP LOCKED` on the run row, so simultaneous claimers
+can get `None` while work is queued (a worker then waits `poll_s`). Invariants hold; throughput with
+few runs and many workers is lower than ideal.

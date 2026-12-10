@@ -7,6 +7,7 @@ import json
 import subprocess
 import tempfile
 import textwrap
+import time
 from pathlib import Path
 
 import httpx
@@ -23,8 +24,9 @@ pytestmark = requires_platform
 BASE = "c" * 40
 SCORER_PY = textwrap.dedent(
     """\
-    import json, sys, unittest
-    sys.path.insert(0, "/repo")
+    import json, os, sys, unittest
+    repo = os.environ["PG_REPO"]
+    sys.path.insert(0, repo)
     cases = []
     class Result(unittest.TextTestResult):
         def _rec(self, test, status):
@@ -34,8 +36,37 @@ SCORER_PY = textwrap.dedent(
         def addFailure(self, test, err): self._rec(test, "failed")
         def addError(self, test, err): self._rec(test, "error")
         def addSkip(self, test, reason): self._rec(test, "skipped")
-    suite = unittest.defaultTestLoader.discover("/repo/tests", top_level_dir="/repo")
+    suite = unittest.defaultTestLoader.discover(repo + "/tests", top_level_dir=repo)
     unittest.TextTestRunner(resultclass=Result, stream=open("/dev/null", "w")).run(suite)
+    json.dump(cases, open("/tmp/pg_cases.json", "w"))
+    """
+)
+PROBE_PY = textwrap.dedent(
+    """\
+    import json, os
+    cases = []
+    def attempt(path):
+        try:
+            with open(path, "w") as handle:
+                handle.write("x")
+            return True
+        except OSError:
+            return False
+    outside = not attempt("/repo/evil") and not attempt("/etc/evil")
+    cases.append({"name": "probe::outside_writes_fail", "status": "passed" if outside else "failed"})
+    cases.append({"name": "probe::workspace_writable",
+                  "status": "passed" if attempt(os.environ["PG_REPO"] + "/ok") else "failed"})
+    written, blocked = 0, False
+    try:
+        with open(os.environ["PG_REPO"] + "/big", "wb") as handle:
+            while written < 400 * 2**20:
+                handle.write(bytes(2**20))
+                handle.flush()
+                written += 2**20
+    except OSError:
+        blocked = True
+    capped = blocked and written <= 130 * 2**20  # 256 MB memory cap -> 128 MB scratch
+    cases.append({"name": "probe::scratch_capped", "status": "passed" if capped else "failed"})
     json.dump(cases, open("/tmp/pg_cases.json", "w"))
     """
 )
@@ -65,10 +96,11 @@ def image():
         (root / "repo" / "tests" / "__init__.py").write_bytes(b"")
         (root / "repo" / "tests" / "test_old.py").write_bytes(OLD_TEST.encode())
         (root / "pg_score.py").write_bytes(SCORER_PY.encode())
+        (root / "probe.py").write_bytes(PROBE_PY.encode())
         (root / "Dockerfile").write_text(
             "FROM python:3.12-slim\n"
             f"LABEL pg.base_commit={BASE}\n"
-            "COPY repo /repo\nCOPY pg_score.py /opt/pg_score.py\n"
+            "COPY repo /repo\nCOPY pg_score.py /opt/pg_score.py\nCOPY probe.py /opt/probe.py\n"
         )
         tag = "pg-bound-test:1"
         subprocess.run(["docker", "build", "-q", "-t", tag, str(root)], check=True)
@@ -79,8 +111,20 @@ def image():
     return "pg-bound-test@" + out.stdout.strip()
 
 
-def _suite(image, *, missing_case=False, base=BASE):
-    f2p = "tests/test_calc.py::test_missing" if missing_case else "tests/test_calc.py::test_add"
+def _suite(
+    image,
+    *,
+    missing_case=False,
+    base=BASE,
+    command="python /opt/pg_score.py",
+    f2p=None,
+    p2p=("tests/test_old.py::test_neg",),
+    timeout=60,
+    memory=256,
+):
+    f2p = f2p or [
+        "tests/test_calc.py::test_missing" if missing_case else "tests/test_calc.py::test_add"
+    ]
     tasks = [
         {
             "task_id": f"b{i}",
@@ -89,9 +133,9 @@ def _suite(image, *, missing_case=False, base=BASE):
             "issue_text": "add() subtracts",
             "environment": {"image": image, "setup_steps": []},
             "scoring": {
-                "command": "python /opt/pg_score.py",
-                "fail_to_pass": [f2p],
-                "pass_to_pass": ["tests/test_old.py::test_neg"],
+                "command": command,
+                "fail_to_pass": list(f2p),
+                "pass_to_pass": list(p2p),
                 "test_files": {"tests/test_calc.py": HIDDEN_TEST},
             },
             "tags": ["bound"],
@@ -109,7 +153,7 @@ def _suite(image, *, missing_case=False, base=BASE):
             acquired_on="2026-12-01",
             terms_review=TermsReview("reviewed_permitted", "in-house", "me", "2026-12-01"),
         ),  # fmt: skip
-        limits=TaskLimits(60, 1, 256, 64, 1.0, 50_000),
+        limits=TaskLimits(timeout, 1, memory, 64, 1.0, 50_000),
     )
 
 
@@ -119,7 +163,7 @@ def api(pool):
         yield httpx.Client(base_url=url, headers={"Authorization": f"Bearer {W}"}, timeout=60)
 
 
-SCORER = {"id": "trusted-v1", "image": "pg/scorer@sha256:" + "b" * 64, "command": "unused"}
+SCORER = {"id": "trusted-v1", "command": "unused"}
 
 
 def _bind(api, suite):
@@ -245,3 +289,92 @@ def test_unpinned_or_mismatched_images_are_scorer_errors_not_agent_failures(api,
     res = _results(pool, ctl["gold_run_id"])
     assert {v[0] for v in res.values()} == {"scorer_error"}
     assert all("not present locally" in v[2] for v in res.values())
+
+
+def _gold(api, pool, ctl_seconds=240):
+    ctl = api.post("/v1/suites/bound-e2e/controls/run", params={"version": "v1"}).json()
+    drain(pool, seconds=ctl_seconds)
+    return _results(pool, ctl["gold_run_id"])
+
+
+PASS_CASES = ["tests/test_calc.py::test_add"]
+
+
+@pytest.mark.docker
+def test_noisy_scorer_output_is_bounded_and_scoring_still_completes(api, pool, image):
+    noisy = "python -c \"import sys\nfor _ in range(600): sys.stdout.write('x'*1000000)\"; python /opt/pg_score.py"
+    _bind(api, _suite(image, command=noisy))  # 600 MB of output against a 256 MB memory cap
+    gold = _gold(api, pool)
+    assert {v[:2] for v in gold.values()} == {("completed", True)}, gold
+
+
+@pytest.mark.docker
+def test_endless_output_times_out_promptly(api, pool, image):
+    endless = "python -c \"while True: print('y' * 1000)\""
+    _bind(api, _suite(image, command=endless, timeout=8))
+    start = time.monotonic()
+    gold = _gold(api, pool, 120)
+    assert time.monotonic() - start < 100
+    assert {v[:2] for v in gold.values()} == {("completed", False)}
+    assert all("time limit" in v[2] for v in gold.values()), gold
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize(
+    ("tail", "expect"),
+    [("exit 1", "exit=1"), ("kill -9 $$", "exit=-9")],
+)
+def test_nonzero_or_killed_scorer_cannot_resolve_even_with_all_passed_cases(
+    api, pool, image, tail, expect
+):
+    _bind(api, _suite(image, command=f"python /opt/pg_score.py; {tail}"))
+    gold = _gold(api, pool)
+    assert {v[:2] for v in gold.values()} == {("completed", False)}, gold
+    assert all(expect in v[2] for v in gold.values()), gold
+
+
+@pytest.mark.docker
+def test_scoring_root_is_read_only_and_scratch_is_capped(api, pool, image):
+    probe = ["probe::outside_writes_fail", "probe::workspace_writable", "probe::scratch_capped"]
+    _bind(api, _suite(image, command="python /opt/probe.py", f2p=probe, p2p=()))
+    gold = _gold(api, pool)
+    assert {v[:2] for v in gold.values()} == {("completed", True)}, gold
+
+
+def test_bind_rejects_scorer_image_that_is_not_the_task_image_and_unsupported_limits(api, image):
+    suite = _suite(image)
+    other = SCORER | {"image": "pg/scorer@sha256:" + "b" * 64}
+    r = api.post(
+        "/v1/suites/bind",
+        json={
+            "suite": suite,
+            "expected_suite_hash": suite["suite_hash"],
+            "images": {},
+            "scorer": other,
+        },
+    )
+    assert r.status_code == 422 and "scorer.image" in r.text
+    tiny = _suite(image, memory=32)
+    r = api.post(
+        "/v1/suites/bind",
+        json={
+            "suite": tiny,
+            "expected_suite_hash": tiny["suite_hash"],
+            "images": {},
+            "scorer": SCORER,
+        },
+    )
+    assert r.status_code == 422 and "memory_mb" in r.text
+    same = SCORER | {"image": image}  # equal to the executed image is accepted
+    r = api.post(
+        "/v1/suites/bind",
+        json={
+            "suite": suite,
+            "expected_suite_hash": suite["suite_hash"],
+            "images": {},
+            "scorer": same,
+        },
+    )
+    assert r.status_code == 201, r.text
+    plan = api.get("/v1/bound-suites/bound-e2e").json()["plans"][0]["plan"]
+    assert plan["scorer"]["image"] == image and plan["scorer"]["image_source"] == "task_image"

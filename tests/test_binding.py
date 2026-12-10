@@ -19,7 +19,7 @@ from proving_ground.importers import (
 )
 
 DIGEST = "repo/img@sha256:" + "a" * 64
-SCORER = {"id": "trusted-v1", "image": "pg/scorer@sha256:" + "b" * 64, "command": "pytest -q"}
+SCORER = {"id": "trusted-v1", "command": "pytest -q"}
 
 
 def _suite_dict(n=2):
@@ -135,7 +135,7 @@ def test_bind_rejects_unpinned_unknown_and_untrusted(api):
         api.post("/v1/suites/bind", json=_body(suite, expected_suite_hash="0" * 64)).status_code
         == 422
     )
-    bad = _body(suite, scorer=SCORER | {"image": "pg/scorer:latest"})
+    bad = _body(suite, scorer=SCORER | {"image": "pg/scorer:latest"})  # unpinned
     assert api.post("/v1/suites/bind", json=bad).status_code == 422
     assert (
         api.post("/v1/suites/bind", json=_body(suite, images={"ghost": DIGEST})).status_code == 422
@@ -235,3 +235,45 @@ def test_migrations_apply_in_any_missing_order_and_clean(db_url):
         c.execute(
             "INSERT INTO agents VALUES ('x','n','1','control_gold','none','{}','none','0',now())"
         )
+
+
+@requires_platform
+def test_result_rows_use_each_task_own_scorer_environment(api, pool):
+    from proving_ground import binding, bound_exec, leases
+    from proving_ground.comparisons import result_rows
+
+    img_a, img_b = "repo/a@sha256:" + "a" * 64, "repo/b@sha256:" + "b" * 64
+    suite = _suite_dict()
+    for task, image in zip(suite["tasks"], (img_a, img_b), strict=True):
+        task["environment"]["image"] = image
+    from proving_ground.importers._common import seal
+
+    seal(suite)
+    assert api.post("/v1/suites/bind", json=_body(suite)).status_code == 201
+    with pool.connection() as c:
+        ctl = binding.start_control_runs(c, "custom", "v1")
+
+    # score exactly one c0 trial per run with its own recorded identity; leave the rest queued
+    seen = set()
+    while len(seen) < 2:
+        with pool.connection() as c:
+            claim = leases.claim(c, "w", 60)
+        if claim["task_id"] == "c1":
+            continue
+        prov_image = (
+            img_a if claim["run_id"] == ctl["gold_run_id"] else "mismatched/x@sha256:" + "f" * 64
+        )
+        with pool.connection() as c:
+            leases.complete(c, claim["trial_id"], claim["attempt_no"], claim["token"], "completed",
+                            True, "d", [], {"scorer_image": prov_image, "scorer_runner_hash": "h"}, {}, 5)  # fmt: skip
+        seen.add(claim["run_id"])
+    with pool.connection() as c:
+        gold, empty = result_rows(c, ctl["gold_run_id"]), result_rows(c, ctl["empty_run_id"])
+    by_task = {}
+    for row in gold:
+        by_task.setdefault(row["task_hash"], row)
+    envs = sorted(r["environment"] for r in gold)
+    assert envs == sorted(
+        [f"{img_a}|h", f"{img_b}|{bound_exec.RUNNER_HASH}"]
+    )  # unscored c1 -> own image
+    assert next(r for r in empty if r["status"] == "completed")["environment"] != f"{img_a}|h"

@@ -72,6 +72,18 @@ def evaluate_cases(fail_to_pass: Any, pass_to_pass: Any, cases: Any) -> dict[str
     }
 
 
+MIN_LIMITS = {"memory_mb": 64, "cpu_count": 0.1, "pids": 8, "timeout_s": 1}
+MAX_LIMITS = {"memory_mb": 4096, "cpu_count": 4.0, "pids": 1024}
+
+
+def check_limits(limits: dict[str, Any]) -> None:
+    """Declared caps are run as declared (lowered only above a server ceiling); caps the
+    runtime cannot honour are rejected instead of silently raised."""
+    for key, floor in MIN_LIMITS.items():
+        if limits[key] < floor:
+            raise ValueError(f"limits.{key}={limits[key]} is below the supported minimum {floor}")
+
+
 def parse_manifest(manifest: str) -> dict[str, Any] | None:
     """The plan if ``manifest`` is a bound-task manifest, else None (a synthetic task)."""
     if not manifest.startswith('{"kind":"bound"'):
@@ -109,7 +121,8 @@ def _plan(task: dict[str, Any], image: str, scorer: dict[str, Any]) -> dict[str,
             "fail_to_pass": sc["fail_to_pass"],
             "pass_to_pass": sc["pass_to_pass"],
         },
-        "scorer": {"id": scorer["id"], "image": scorer["image"]},
+        # scoring always runs in the task image; this records the effective image, not a claim
+        "scorer": {"id": scorer["id"], "image": image, "image_source": "task_image"},
         "controls_required": ["gold", "empty"],
     }
 
@@ -126,11 +139,11 @@ def bind_suite(conn: Conn, body: dict[str, Any], who: str) -> dict[str, Any]:
         raise RegistryError("expected_suite_hash does not match the supplied suite")
     if not isinstance(images, dict) or not isinstance(scorer, dict):
         raise RegistryError("images and scorer must be objects")
-    if set(scorer) != {"id", "image", "command"} or not all(
+    if not {"id", "command"} <= set(scorer) <= {"id", "image", "command"} or not all(
         isinstance(v, str) and v for v in scorer.values()
     ):
-        raise RegistryError("scorer needs exactly non-empty id, image and command")
-    if not IMAGE_DIGEST.fullmatch(scorer["image"]):
+        raise RegistryError("scorer needs non-empty id and command (and optionally image)")
+    if "image" in scorer and not IMAGE_DIGEST.fullmatch(scorer["image"]):
         raise RegistryError("scorer.image must be pinned by digest")
     plans: dict[str, dict[str, Any]] = {}
     for task in suite["tasks"]:
@@ -143,6 +156,15 @@ def bind_suite(conn: Conn, body: dict[str, Any], who: str) -> dict[str, Any]:
             raise RegistryError(f"task {tid}: needs an image pinned by digest")
         if not task["scoring"]["command"] and not scorer["command"]:
             raise RegistryError(f"task {tid}: no scoring command")
+        if scorer.get("image") not in (None, image):
+            raise RegistryError(
+                f"task {tid}: scoring runs in the task image; a different scorer.image "
+                "is not executable, omit it or make it equal to the task image"
+            )
+        try:
+            check_limits(task["limits"])
+        except ValueError as exc:
+            raise RegistryError(f"task {tid}: {exc}") from exc
         plans[tid] = _plan(task, image, scorer)
     if set(images) - set(plans):
         raise RegistryError(f"images name unknown tasks: {sorted(set(images) - set(plans))}")
