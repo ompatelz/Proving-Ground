@@ -23,15 +23,30 @@ and checks invariants afterwards.
 
 ## Bounds and failure behaviour
 
-- `--deadline-s` (default 600, 1..7200) is an overall wall-clock bound. On deadline, or on the first worker
-  error (claim or finish), a stop event is set: peers exit instead of polling, threads are joined within a
-  bounded grace (10 s; they are daemon threads, so a call blocked in the database cannot hang the process) and the
-  report records `stop_reason` (`complete` | `worker_error` | `deadline`) and an `errors` list.
+What is and is not bounded (precisely):
+
+- `--deadline-s` (default 600, 1..7200) bounds the **workload phase only**: from the instant all trials are queued
+  (`t0`, after setup) until the workers have joined. It is not a whole-invocation limit.
+- `--db-timeout-s` (default 15, 1..300) bounds **each** database call: connect (`connect_timeout`,
+  `tcp_user_timeout`), pool checkout, `statement_timeout` and `lock_timeout`. Setup (migrations, run creation),
+  the final invariant/environment queries and teardown are therefore bounded call by call, not by one total
+  budget, so whole-invocation time is at most roughly setup + `deadline_s` + shutdown grace + reporting, each
+  made of bounded calls. Docker container start/rm have their own 120 s subprocess timeout.
+- On deadline, or on the first worker error (claim or finish), a stop event is set: peers exit instead of polling,
+  threads are joined within a bounded grace (10 s; they are daemon threads, so a call blocked in the database
+  cannot hang the process) and the report records `stop_reason` and an `errors` list.
+- If the final reporting queries fail (database down, stalled or locked), the report is still written from the
+  evidence already collected (attempt rows, counters, errors), `stop_reason` is `reporting_failed` (unless an
+  earlier failure reason already applies), the `reporting_database` invariant is false and the environment's
+  `postgres` is null. If setup or teardown fails before any report exists, the tool prints the error and exits 1.
 - The tool never reaps or fails trials it did not finish itself: a trial whose completion faulted stays `running`,
   so `none_pending` and `no_worker_errors` report false, `all_invariants_ok` is false and the exit code is 1
   (errors are printed to stderr). Exit 2 means invalid configuration.
 - `--admin-url` accepts a URI (with query) or a keyword DSN; the created database name is substituted through
   psycopg conninfo parsing and cleanup drops only that generated database.
+
+These are failure-handling guarantees only; no throughput or performance change is claimed and the measured matrix
+above was not re-run for them.
 
 ## Reproduce
 

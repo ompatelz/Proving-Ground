@@ -173,3 +173,34 @@ def test_max_deadline_is_validated():
     for bad in (0, 0.5, 7201, float("nan")):
         with pytest.raises(ValueError):
             bq.Config(deadline_s=bad).validate()
+
+
+@requires_platform
+def test_stalled_reporting_query_fails_cleanly_and_keeps_evidence(db_url, monkeypatch):
+    real = bq._invariants
+
+    def stalled(*a, **k):  # another session holds a lock on trials while the final queries run
+        with psycopg.connect(db_url, autocommit=True) as blocker:
+            blocker.execute("BEGIN")
+            blocker.execute("LOCK TABLE trials IN ACCESS EXCLUSIVE MODE")
+            try:
+                return real(*a, **k)
+            finally:
+                blocker.execute("ROLLBACK")
+
+    monkeypatch.setattr(bq, "_invariants", stalled)
+    cfg = bq.Config(trials=24, runs=2, workers=2, concurrency=2, warmup=0, db_timeout_s=1)
+    t = time.perf_counter()
+    rep = bq.run_benchmark(db_url, cfg, {"mode": "test database"})
+    assert time.perf_counter() - t < 30  # statement/lock timeout, not an indefinite wait
+    assert rep["stop_reason"] == "reporting_failed" and rep["all_invariants_ok"] is False
+    assert not rep["invariants"]["reporting_database"]["ok"]
+    assert any(e.startswith("reporting:") for e in rep["errors"])
+    assert len(rep["attempts"]) == 24 and rep["environment"]["postgres"] is None  # evidence kept
+    assert rep["summary"]["claims"] == 24
+
+
+def test_db_timeout_is_validated():
+    for bad in (0, 0.5, 301, float("inf")):
+        with pytest.raises(ValueError):
+            bq.Config(db_timeout_s=bad).validate()

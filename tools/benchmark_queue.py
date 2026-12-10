@@ -34,13 +34,16 @@ from typing import Any
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 from proving_ground import leases, registry
 from proving_ground import synthetic_suite as syn
-from proving_ground.db import Conn, make_pool, migrate
+from proving_ground.db import Conn, migrate
 
 MAX_TRIALS = 20_000  # resource bound: refuse bigger workloads
 MAX_WORKERS = 64
+DB_TIMEOUT_DEFAULT_S = 15.0  # admin/setup connects outside a Config
 SHUTDOWN_GRACE_S = 10.0  # bounded wait for threads/pool after a stop request
 TASKS_PER_SEED = len(syn.tasks())
 SCHEMA = "pg-queue-benchmark/1"
@@ -59,7 +62,8 @@ class Config:
     retry_rate: float = 0.0  # probability an attempt is reported as an infra failure (retried)
     work_ms: float = 0.0  # fixture "service time" slept between claim and complete
     lease_s: int = 60
-    deadline_s: float = 600.0  # overall wall-clock bound; stop + report failure when exceeded
+    deadline_s: float = 600.0  # workload bound (from all-queued instant to workers joined)
+    db_timeout_s: float = 15.0  # per-call bound on DB connect / pool checkout / statement / lock
 
     def validate(self) -> None:
         ints = ("trials", "runs", "workers", "concurrency", "max_attempts", "warmup", "lease_s")
@@ -81,7 +85,7 @@ class Config:
             )
         if not 0 <= self.warmup < self.trials:
             raise ValueError("warmup must be in [0, trials)")
-        for name in ("retry_rate", "work_ms", "deadline_s"):
+        for name in ("retry_rate", "work_ms", "deadline_s", "db_timeout_s"):
             value = getattr(self, name)
             if not isinstance(value, int | float) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be a finite non-negative number")
@@ -89,6 +93,8 @@ class Config:
             raise ValueError("retry_rate must be < 1 and work_ms <= 1000")
         if not 1 <= self.deadline_s <= 7200:
             raise ValueError("deadline_s must be in [1, 7200]")
+        if not 1 <= self.db_timeout_s <= 300:
+            raise ValueError("db_timeout_s must be in [1, 300]")
 
 
 # -- statistics ---------------------------------------------------------------------------------
@@ -126,6 +132,29 @@ def summarize(values: Sequence[float]) -> dict[str, float | int | None]:
     }
 
 
+def bounded_conninfo(url: str, timeout_s: float) -> str:
+    """Add connect and TCP user timeouts so an unreachable server cannot block a connect forever."""
+    return make_conninfo(
+        url, connect_timeout=max(1, int(timeout_s)), tcp_user_timeout=int(timeout_s * 1000)
+    )
+
+
+def bounded_pool(db_url: str, cfg: Config) -> ConnectionPool[Conn]:
+    """Pool with connect, checkout, statement and lock waits each bounded by db_timeout_s."""
+    ms = int(cfg.db_timeout_s * 1000)
+    return ConnectionPool(
+        bounded_conninfo(db_url, cfg.db_timeout_s),
+        min_size=1,
+        max_size=cfg.workers + 3,
+        timeout=cfg.db_timeout_s,
+        kwargs={
+            "row_factory": dict_row,
+            "options": f"-c statement_timeout={ms} -c lock_timeout={ms}",
+        },
+        open=True,
+    )
+
+
 # -- isolated database --------------------------------------------------------------------------
 def _docker(*args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -139,15 +168,19 @@ def isolated_database(admin_url: str | None) -> Iterator[tuple[str, dict[str, An
     if admin_url:
         name = f"bench_{uuid.uuid4().hex[:10]}"
         ident = sql.Identifier(name)
-        with psycopg.connect(admin_url, autocommit=True) as conn:
+        with psycopg.connect(
+            bounded_conninfo(admin_url, DB_TIMEOUT_DEFAULT_S), autocommit=True
+        ) as conn:
             conn.execute(sql.SQL("CREATE DATABASE {}").format(ident))
         # conninfo parsing (URI + query, or keyword DSN) with dbname forced to the created database
-        url = make_conninfo(admin_url, dbname=name)
+        url = bounded_conninfo(make_conninfo(admin_url, dbname=name), DB_TIMEOUT_DEFAULT_S)
         try:
             migrate(url)
             yield url, {"mode": "fresh database on supplied server", "database": name}
         finally:
-            with psycopg.connect(admin_url, autocommit=True) as conn:
+            with psycopg.connect(
+                bounded_conninfo(admin_url, DB_TIMEOUT_DEFAULT_S), autocommit=True
+            ) as conn:
                 conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(ident))
         return
     container = f"pg-bench-{uuid.uuid4().hex[:8]}"
@@ -161,7 +194,7 @@ def isolated_database(admin_url: str | None) -> Iterator[tuple[str, dict[str, An
         port = (
             _docker("port", container, "5432/tcp").stdout.strip().splitlines()[0].rsplit(":", 1)[1]
         )
-        url = f"postgresql://pg:pg@127.0.0.1:{port}/postgres"
+        url = f"postgresql://pg:pg@127.0.0.1:{port}/postgres?connect_timeout=5"
         for _ in range(60):
             try:
                 psycopg.connect(url, connect_timeout=2).close()
@@ -204,12 +237,12 @@ def _ram_bytes() -> int | None:
         return None
 
 
-def environment(conn: Conn, db_info: dict[str, Any]) -> dict[str, Any]:
+def environment(conn: Conn | None, db_info: dict[str, Any]) -> dict[str, Any]:
     def git(*a: str) -> str:
         out = subprocess.run(["git", *a], capture_output=True, text=True, check=False)
         return out.stdout.strip()
 
-    pg = conn.execute("SELECT version() AS v").fetchone()
+    pg = conn.execute("SELECT version() AS v").fetchone() if conn else None
     return {
         "commit": git("rev-parse", "HEAD") or "unknown",
         "git_dirty": bool(git("status", "--porcelain", "--", "src", "tools")),
@@ -277,7 +310,7 @@ def _outstanding(pool: Any, run_ids: list[str]) -> tuple[int, int]:
 
 def run_benchmark(db_url: str, cfg: Config, db_info: dict[str, Any]) -> dict[str, Any]:
     cfg.validate()
-    pool = make_pool(db_url, max_size=cfg.workers + 3)
+    pool = bounded_pool(db_url, cfg)
     try:
         run_ids = _setup(pool, cfg)
         run_index = {r: i for i, r in enumerate(run_ids)}
@@ -415,11 +448,27 @@ def run_benchmark(db_url: str, cfg: Config, db_info: dict[str, Any]) -> dict[str
         stop_sampler.set()
         sample.join(timeout=5)
         elapsed = time.perf_counter() - t0
-        with pool.connection() as c:
-            invariants = _invariants(
-                c, run_ids, cfg, recorded, duplicates, errors, max_inflight, db_max_running, rows
-            )
-            env = environment(c, db_info)
+        try:
+            with pool.connection() as c:
+                invariants = _invariants(
+                    c,
+                    run_ids,
+                    cfg,
+                    recorded,
+                    duplicates,
+                    errors,
+                    max_inflight,
+                    db_max_running,
+                    rows,
+                )
+                env = environment(c, db_info)
+        except Exception as exc:  # noqa: BLE001 - keep the evidence gathered so far, fail loudly
+            msg = f"reporting: {type(exc).__name__}: {exc}"
+            errors.append(msg)
+            invariants = {"reporting_database": {"ok": False, "error": msg}}
+            env = environment(None, db_info)
+            if stopped == "complete":
+                stopped = "reporting_failed"
         return _report(
             cfg, env, rows, invariants, elapsed, empty_polls, none_while_queued, errors, run_ids,
             stopped,
@@ -559,7 +608,7 @@ def _report(
             "worker_errors": len(errors),
             "retries_injected": sum(1 for r in rows if r["outcome"] == "infra_retry"),
         },
-        "stop_reason": stopped,  # complete | worker_error | deadline
+        "stop_reason": stopped,  # complete | worker_error | deadline | reporting_failed
         "errors": errors,
         "invariants": invariants,
         "all_invariants_ok": all(v["ok"] for v in invariants.values()) and stopped == "complete",
@@ -593,13 +642,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--retry-rate", type=float, default=d.retry_rate)
     p.add_argument("--work-ms", type=float, default=d.work_ms)
     p.add_argument("--deadline-s", type=float, default=d.deadline_s, help="overall time bound")
+    p.add_argument("--db-timeout-s", type=float, default=d.db_timeout_s, help="per DB call bound")
     p.add_argument("--repeat", type=int, default=1, help="fresh database per repetition")
     p.add_argument("--out", type=Path, default=Path("artifacts/benchmarks"))
     p.add_argument("--admin-url", default=None, help="server to create a fresh database on")
     a = p.parse_args(argv)
     cfg = Config(
         a.trials, a.runs, a.workers, a.concurrency, a.max_attempts, a.seed, a.warmup,
-        a.retry_rate, a.work_ms, deadline_s=a.deadline_s,
+        a.retry_rate, a.work_ms, deadline_s=a.deadline_s, db_timeout_s=a.db_timeout_s,
     )  # fmt: skip
     try:
         cfg.validate()
@@ -611,8 +661,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     bad = 0
     for i in range(a.repeat):
-        with isolated_database(a.admin_url) as (url, info):
-            report = run_benchmark(url, cfg, info)
+        try:
+            with isolated_database(a.admin_url) as (url, info):
+                report = run_benchmark(url, cfg, info)
+        except Exception as exc:  # noqa: BLE001 - setup/teardown failure: no report exists
+            print(f"benchmark failed before a report: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 1
         tag = f"queue-{stamp}-w{cfg.workers}-r{cfg.runs}-t{cfg.trials}-rep{i + 1}"
         paths = write_outputs(report, a.out, tag)
         s = report["summary"]
