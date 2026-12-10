@@ -240,7 +240,7 @@ def test_migrations_apply_in_any_missing_order_and_clean(db_url):
 @requires_platform
 def test_result_rows_use_each_task_own_scorer_environment(api, pool):
     from proving_ground import binding, bound_exec, leases
-    from proving_ground.comparisons import result_rows
+    from proving_ground.views import result_rows
 
     img_a, img_b = "repo/a@sha256:" + "a" * 64, "repo/b@sha256:" + "b" * 64
     suite = _suite_dict()

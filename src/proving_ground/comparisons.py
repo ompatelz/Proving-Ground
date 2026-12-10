@@ -11,11 +11,10 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from proving_ground import bound_exec
-from proving_ground.binding import parse_manifest
 from proving_ground.contracts import fingerprint
 from proving_ground.db import Conn
 from proving_ground.registry import Conflict, RegistryError, run_view
+from proving_ground.views import result_rows
 
 
 def _analysis() -> Any:
@@ -25,57 +24,6 @@ def _analysis() -> Any:
         raise NotImplementedError(
             "proving_ground.analysis is not installed in this deployment"
         ) from exc
-
-
-def result_rows(conn: Conn, run_id: str) -> list[dict[str, Any]]:
-    run = run_view(conn, run_id)
-    trials = conn.execute(
-        "SELECT t.trial_id, t.task_id, t.task_hash, t.seed, t.status, r.resolved, r.cost_micro,"
-        " r.provenance FROM trials t LEFT JOIN results r USING (trial_id) WHERE t.run_id=%s"
-        " ORDER BY t.task_id, t.seed",
-        (run_id,),
-    ).fetchall()
-    # Each row carries the scorer environment that actually scored it (or, for a bound task that
-    # was never scored, the one that would have: its own task image). Never one trial's identity
-    # stamped on the others, so a mismatched scorer cannot be laundered by a neighbour.
-    bound_env = {
-        r["task_id"]: f"{plan['image']}|{bound_exec.RUNNER_HASH}"
-        for r in conn.execute(
-            "SELECT task_id, manifest FROM suite_tasks st JOIN runs r"
-            " ON r.suite_id=st.suite_id AND r.suite_version=st.version WHERE r.run_id=%s",
-            (run_id,),
-        ).fetchall()
-        if (plan := parse_manifest(r["manifest"])) is not None
-    }
-    scored = [
-        f"{p['scorer_image']}|{p['scorer_runner_hash']}"
-        for p in (t["provenance"] for t in trials)
-        if p and p.get("scorer_image")
-    ]
-    synthetic_env = scored[0] if scored else "unscored"  # synthetic suites: one scorer per run
-
-    def environment(t: dict[str, Any]) -> str:
-        p = t["provenance"]
-        if p and p.get("scorer_image"):
-            return f"{p['scorer_image']}|{p['scorer_runner_hash']}"
-        return bound_env.get(t["task_id"], synthetic_env)
-
-    budgets = run["spec"]["budgets"]
-    return [
-        {
-            "task_hash": t["task_hash"],
-            "seed": t["seed"],
-            "trial_id": t["trial_id"],
-            "status": "pending" if t["status"] in ("queued", "running") else t["status"],
-            "resolved": t["resolved"]
-            if t["status"] == "completed"
-            else (False if t["resolved"] is False else None),
-            "cost_usd": (t["cost_micro"] or 0) / 1e6 if t["cost_micro"] is not None else None,
-            "environment": environment(t),
-            "budgets": budgets,
-        }
-        for t in trials
-    ]
 
 
 def _tasks_by_hash(conn: Conn, *run_ids: str) -> dict[str, str]:

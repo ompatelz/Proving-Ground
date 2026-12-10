@@ -30,8 +30,8 @@ spend, Anvil run or hosted deployment is claimed.
   clamped); unsettled reservations are charged in full when the attempt closes or is reaped. Provider
   keys exist only in the proxy environment. Providers: `cassette` replay (default, no spend) and
   `openai_compatible` (refuses to start without `PG_REAL_SPEND_CAP_MICRO_USD > 0`; only tested against a stub).
-- **Artifacts** are bounded (1 MB) `bytea` rows in PostgreSQL, served as attachments by the API
-  (decision: S3 not needed for v1 function; retention/deletion not yet implemented).
+- **Artifacts** are bounded (1 MB) `bytea` rows in PostgreSQL, served as attachments by the API.
+  [Quotas, retention pruning, and tombstones](ARTIFACTS.md) bound and track stored payloads.
 - **Adapters**: `mock` (canned patches/faults), `naive` (single-shot rewrite via the proxy), `anvil`
   (runs the registered `config.command` in the registered image; see `docs/ADAPTERS.md`).
 
@@ -133,6 +133,16 @@ same path with no agent container. `POST /v1/suites/controls` records an append-
 
 **Flakiness.** `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` and p50/p95
 latency; trial detail carries `analysis_tags` (status-derived; traces have no tool events yet).
+
+## Recompute a comparison
+
+`GET /v1/runs/{id}/results` includes `analysis_rows`, the same task-level inputs used by the
+platform comparison. Fetch the base and candidate rows in that order. With the recorded
+`analysis.analysis_version`, pass those rows to `proving_ground.analysis.compare` using
+`analysis.confidence`, `analysis.bootstrap.resamples` as `bootstrap_resamples`, and
+`analysis.bootstrap.seed` as `bootstrap_seed` from the comparison response. The returned
+object can be compared directly with the stored `analysis` object. The existing `results`
+field retains its trial detail format.
 
 ## Known gaps
 No SWE-bench result has been produced: execution is tested only on a locally built synthetic repo image, there is no log-parser scorer for real harness output, and the scorer shares a container with the code under test. Agents see at most 8 MB / 2000 text files of a repo, submit full-file replacements only and receive no diff of the original in trial detail. Static bearer
