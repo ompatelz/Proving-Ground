@@ -111,8 +111,8 @@ def test_real_pytest_controls_and_exact_case_accounting(api, pool, image):
     ctl = api.post(f"/v1/suites/{SUITE_ID}/controls/run", params={"version": VERSION}).json()
     drain(pool, seconds=300)
 
-    gold, gold_ok, _ = _cases(pool, ctl["gold_run_id"])
-    assert gold_ok is True
+    gold, gold_ok, gold_detail = _cases(pool, ctl["gold_run_id"])
+    assert gold_ok is True, gold_detail
     assert gold == {
         **{name: "passed" for name in REQUIRED},
         "tests/test_util.py::test_not_run": "skipped",  # reported, and never counted as a pass
