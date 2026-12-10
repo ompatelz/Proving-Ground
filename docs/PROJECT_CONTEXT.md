@@ -1,6 +1,10 @@
 # Proving Ground — Project Context
 
-**Status:** proposed design. There is no implementation or measured result yet.
+**Status (2026-12-10):** the original design below is largely **implemented** and verified on synthetic data; it is kept
+for intent and vocabulary. For what actually exists use [PROJECT_STATUS.md](PROJECT_STATUS.md) and
+[RELEASE_AUDIT.md](RELEASE_AUDIT.md). **No measured result about a real agent exists.** Sections that say "proposal" or
+"V1" describe the plan, not the final system (for example the object store was replaced by bounded PostgreSQL
+artifacts, and the dashboard polls instead of using SSE).
 
 ## One-line pitch
 

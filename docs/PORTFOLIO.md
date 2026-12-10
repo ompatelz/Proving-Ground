@@ -1,5 +1,22 @@
 # Proving Ground — Portfolio and Evidence Plan
 
+## Evidence status (2026-12-10)
+
+| Evidence item | State |
+|---|---|
+| Harness validity (gold/empty/tamper, scorer isolation) | **Present on synthetic data**: controls CLI, CI `container-controls`, live image-bound run with gold 2/2, empty 0/2, tamper 0/2 |
+| Reliability (worker kill/retry, one authoritative result) | **Present**: `test_recovery.py`, CI `platform-runtime` |
+| Statistical validity | **Present as simulation**: `docs/STATS.md`; says nothing about any agent |
+| Agent comparison on a pinned real suite | **Absent**: only synthetic mock agents; no real agent, dataset or paid provider |
+| Cost with a real price table | **Absent**: mock pricing only |
+| CI gate | **Partial**: ran on a real GitHub runner on synthetic data (`action-integration`); no real PR comment |
+| Failure-label agreement | **Absent**: no human labels |
+| Queue-only benchmark | **Present, queue only** (`docs/BENCHMARKS.md`); not agent throughput |
+
+Résumé-safe wording today (synthetic scope, no agent-quality claim): "Built and verified a sandboxed agent-evaluation
+platform with leased workers, image-bound hidden-test scoring and a paired-statistics regression gate on a synthetic
+suite." Anything about a real agent, benchmark score, cost saving or classifier agreement must wait for retained artifacts.
+
 ## The reviewer promise
 
 In a few minutes, a reviewer should be able to see an agent change evaluated on matched tasks, inspect which tasks flipped and why, understand the uncertainty and cost, and reproduce the verdict from saved artifacts.

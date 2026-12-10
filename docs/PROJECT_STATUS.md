@@ -1,10 +1,17 @@
 # Project status
 
-**Current state as of 2026-12-09, `main` 24b34ca.** The platform machinery is implemented and verified
-on synthetic harness data. The project is **not complete**: imported-task execution (PR #18) is
-unmerged, real-agent and public-benchmark measurements do not exist, and the final gates have not
-passed. The requirement-by-requirement truth is [RELEASE_AUDIT.md](RELEASE_AUDIT.md); this file is the
-short narrative. Historical notes are at the end and are superseded by everything above them.
+**Current state as of 2026-12-10, `main` 6871d8c.** The platform is implemented and verified end to end on
+**synthetic harness data**: PostgreSQL queue with leases, sandboxed agents, budget proxy, image-bound task execution
+with hidden-test scoring and gold/empty controls, paired statistics and a gate, a dashboard, the gate action (run on
+a real GitHub runner), a management CLI, artifact retention and failure annotations. **The project is not claimed
+complete**: ten requirements are partial and **no measured outcome exists** (no real agent run, no public
+benchmark, no human-label agreement, no real PR gate comment). The requirement-by-requirement truth is
+[RELEASE_AUDIT.md](RELEASE_AUDIT.md); this file is the short narrative. Historical notes are last.
+
+Three kinds of statement are kept apart everywhere in these docs: **product implemented** (the code exists and a
+test or command passed), **measured outcome** (a number about a real agent, public benchmark or human agreement;
+none exists) and **unavailable external dependency** (a paid provider key, the public dataset and its terms
+review, human labellers, Anvil with a model).
 
 ## What exists on main (merged slices)
 
@@ -20,40 +27,62 @@ short narrative. Historical notes are at the end and are superseded by everythin
 | #15 | Imported-suite binding, suite controls attestation, flakiness endpoint | `binding.py` | `test_binding.py`, `test_api.py` |
 | #16 | Optional Anvil adapter (local, mock mode only) | `adapters/anvil/` | `test_anvil_adapter.py` |
 | #17 | Append-only failure annotations with gated calibration | `annotations.py`, `annotations_api.py` | `test_annotations.py` |
-| #12 | First release audit (superseded by this update) | `docs/RELEASE_AUDIT.md` | none |
+| #18 | Image-bound task execution: isolated export, hidden-test scoring, enforced F2P/P2P, server-created gold/empty controls, bounded scorer limits | `bound_exec.py`, `agent_runtime/bound_runner.py`, `binding.py`, `worker.py` | `test_bound_exec.py`, `test_bound_hardening.py`, `test_bound_runner.py`, `test_binding.py` |
+| #19 | Recompute a comparison from exported task-level rows (F21) | `views.py`, `comparisons.py` | `test_api.py` |
+| #21 | Queue-only Postgres microbenchmark with invariant checks | `tools/benchmark_queue.py`, `docs/BENCHMARKS.md` | `test_benchmark_queue.py` |
+| #22, #27 | Anvil smoke unique names; exactly-owned container teardown (`rm -fv`) | tests, benchmark tool | `test_anvil_adapter.py`, `test_benchmark_queue.py` |
+| #23 | Compose agents network is overridable (`PG_AGENT_NETWORK`) | `compose.yaml`, `.env.example` | Compose smoke in `docs/BENCHMARKS.md` |
+| #24-#26 | Real GitHub-runner action integration: ephemeral PostgreSQL, real API and worker, runner-only HTTPS, `uses: ./action`, default refusal and `allow-synthetic-summary` opt-in | `.github/workflows/action-integration.yml`, `action/` | `tests/live/ci_action_smoke.py`, `tests/live/ci_composite_check.py`, `test_action.py`, `test_action_workflow.py` |
+| #12, #20 | Release audit and docs syncs | `docs/RELEASE_AUDIT.md` | none |
 
-## Verification on `main` 24b34ca (this machine, Windows, Docker Desktop)
+## Verification (this machine: Windows 11, Docker Desktop 29.10.1, Python 3.12 via uv)
 
-* `uv run pytest -q` (default: no `PG_PLATFORM_TESTS` / `PG_DOCKER_TESTS`; the Anvil smoke runs automatically when a local `pg-anvil-adapter:local` image exists, so the result depends on this machine's Docker state): **701 passed, 108 skipped, 0 failed** (image sha256:c02c87c10dec, Docker Desktop 29.10.1, Windows).
-* `PG_PLATFORM_TESTS=1 PG_DOCKER_TESTS=1 uv run pytest -q` (own PostgreSQL container, real sandboxes): **791 passed, 18 skipped, 0 failed** in 7m51s. The 18 skips are the live-stack tests (`PG_LIVE_API` unset), Windows symlink-permission cases and one inapplicable fixture mutation.
-* History: on 92c7ff8 the default run once failed (`test_real_anvil_in_real_sandbox_gives_valid_unresolved_result`, `('launch_failed', 125, 0)`). Cause reproduced: fixed container names `pg-anvil-smoke-N` collided (`docker run` exit 125, name conflict) when another session shared the Docker engine. Fixed by test-only PR #22 (unique names, merged as 420ee8b); not masked by retries.
-* The Compose file parses (`docker compose --env-file .env.example config`); the stack was not started here to
-  avoid duplicating shared services. The documented demo was last run against a hand-started stack
-  (own PostgreSQL, API, worker) rather than Compose.
+Evidence commit **5955ad4** (#18); #27 merged afterwards and only changes test/benchmark teardown.
 
-## Pending and not done
+* `ruff`, `ruff format --check`, `mypy src`: pass.
+* `uv run pytest -q` (default; the Anvil smoke runs automatically when the local `pg-anvil-adapter:local` image exists, so
+  the result depends on the machine's Docker state): **729 passed, 131 skipped, 0 failed.**
+* `PG_PLATFORM_TESTS=1 PG_DOCKER_TESTS=1 uv run pytest -q` (own PostgreSQL container, real sandboxes):
+  **841 passed, 19 skipped, 0 failed** (13m02s). Skips are live-stack tests, Windows symlink permission and one
+  inapplicable mutation. `tests/live` against a hand-started stack: 3 and 8 passed.
+* `node --test "dashboard/tests/*.test.mjs"`: **10/10**.
+* **Real image-bound run** (locally built synthetic repo image, mock agents): a run before controls was refused (409);
+  gold 2/2 resolved, empty 0/2 resolved, `controls_verified: true`; a fixture agent resolved 2/2 and a tamper agent
+  0/2. These are fixtures proving the pipeline, not agent capability.
+* **Dashboard on live API data, desktop browser:** runs, run, trial, comparison, not-found, empty and error states
+  render; hostile HTML did not execute and a fake secret was not shown. **390 px mobile was not verified**
+  (the browser tool could not set the viewport).
+* **Real GitHub runner** (#24-#26): two action invocations reuse the base and start fresh candidates; the composite
+  refuses synthetic rendering by default and succeeds with `allow-synthetic-summary: true`.
+* Earlier Anvil full-run failure (92c7ff8, `launch_failed` exit 125) was a container-name conflict on a shared
+  Docker engine; fixed by #22, not by retries.
+* One clean-checkout install and Compose demo was observed by the platform author on 5955ad4 (sync 6 s, build 3 s,
+  Compose healthy in 74 s, demo 56 s); not repeated here and not a performance guarantee.
+* Incident: the hand-started API and worker exited silently once during the browser session; restarted, cause unknown.
 
-* **PR #18 (`ompatelz/pg-bound-exec`, open, under scorer review):** execute image-bound imported tasks with
-  isolated export, hidden-test scoring, enforced F2P/P2P case sets and verified controls. Reviewer-requested
-  scorer fixes (unbounded log output, disk use, exit-code handling, image identity) are **not merged**. Until
-  it merges, `POST /v1/runs` on a bound suite returns 501 and no public-benchmark task can run.
-* **Queue-benchmark worker (pending, independent of #18):** a queue-only synthetic 1000-trial load tool that
-  drives the registry, lease and complete paths, plus a clean Compose smoke. It does not execute bound or
-  public-benchmark tasks; the real bound benchmark (Gate D) stays absent.
-* PR #19 (reproducible export of stored comparison inputs, F21) merged as 24b34ca; its recompute path is documented in `docs/PLATFORM.md` ("Recompute a comparison") and tested in `tests/test_api.py`.
-* **Measured outcomes (none exist):** a real agent run under a capped budget; a pinned public subset passing
-  gold/empty controls; human-labelled failures and their agreement; a real pull-request gate comment.
-* Gaps in the platform itself: hostile-code resistance of the scorer, static tokens, no real provider call,
-  worker not containerized, MDE assumptions must be supplied by the caller.
+## Remaining requirements
+
+Partial (see the audit for each): F4 (no real public subset or log-parser scorer), F5 (controls block bound suites only),
+F6 (full-file replacements), F7 (Anvil mock mode only), F9 (cooperative scorer), F12 (real provider never called),
+F13 (no trace-reasoning test, no per-artifact policy), F17 (MDE assumptions supplied by the caller), F18 (no scorer-rerun
+flake detection), F19 (no human labels).
+
+* **Implementable now:** F13 test, F5 policy input, F6 diffs, F9 separate runner, a real-harness log parser, MDE default
+  set, a true 390 px check, token rotation notes.
+* **Needs an owner decision or a human:** dataset terms review, the first capped real-provider spend, human labelling,
+  a gate comment on a real pull request.
+* **Unavailable external dependencies:** paid provider key and budget, the public dataset and images, human labellers,
+  Anvil with a model.
+* PR #28 (top-level `--help` lists platform subcommands) is reviewed but not merged.
 
 ## Limitations that stay true
 
-* Cooperative-agent threat model: scored code can forge results (shares a process with the runner).
+* Cooperative-agent threat model: scored code shares a container with the scoring command and can forge results.
+* Submissions are full-file replacements (an agent sees at most 2000 text files / 8 MB of a repository); a real harness needs a log-parser scorer.
+* Static bearer tokens, a host-run worker, and `FOR UPDATE SKIP LOCKED` claims that can return empty while work is queued (invariants hold; throughput with few runs and many workers is lower than ideal).
 * Budgets are a ledger with conservative accounting, not a billing guarantee; the real-provider path has only
   run against a stub.
 * Everything measured so far is synthetic or simulation; the dashboard and action label it so.
-* `docs/PLATFORM.md` still lists artifact retention under "Known gaps" although #14 merged; it is owned by the
-  platform author and is flagged in the audit rather than edited here.
 
 ## Historical notes (superseded; kept short)
 
