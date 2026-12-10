@@ -70,7 +70,7 @@ def test_timeout_attempts_container_cleanup() -> None:
         with patch("proving_ground.scorer.run_container", side_effect=expired):
             result = DockerScorer(timeout=1).score(task(), mock_submission("gold"))
     assert result.outcome == "scorer_timeout"
-    assert run.call_args_list[-1].args[0][:3] == ["docker", "rm", "-f"]
+    assert run.call_args_list[-1].args[0][:3] == ["docker", "rm", "-fv"]
 
 
 def test_container_boundary_and_structured_result() -> None:
