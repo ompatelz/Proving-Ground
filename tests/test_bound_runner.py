@@ -97,3 +97,44 @@ def test_export_bounds_encoded_bytes_not_characters(runner, tmp_path):
     out = runner.export(root)
     encoded = len(json.dumps(out, ensure_ascii=False).encode("utf-8"))
     assert encoded <= runner.MAX_ENCODED + 1000 and out["skipped"] > 0 and out["files"]
+
+
+def _score(runner, tmp_path, files, **req):
+    import shutil
+
+    if shutil.which("sh") is None:
+        pytest.skip("needs sh")
+    repo = tmp_path / "image_repo"
+    root = _repo(repo, files)
+    work = tmp_path / "work"
+    work.mkdir()
+    base = {
+        "repo_root": root, "workspace": str(work), "timeout_s": 30, "setup_steps": [],
+        "command": "true", "replacements": [], "test_files": {},
+    }  # fmt: skip
+    return runner.score({**base, **req})
+
+
+def test_score_applies_deletions_and_creations_before_replacements(runner, tmp_path):
+    out = _score(
+        runner, tmp_path, {"gone.txt": "x\n", "keep.txt": "k\n"},
+        replacements=[["new.txt", "n\n"]], deletions=["gone.txt"], creations=["new.txt"],
+        command="test ! -e gone.txt && test -f keep.txt && test -f new.txt",
+    )  # fmt: skip
+    assert out["exit"] == 0, out
+
+
+@pytest.mark.parametrize(
+    ("req", "why"),
+    [
+        ({"creations": ["keep.txt"]}, "existing path"),
+        ({"creations": ["keep.txt/inner.txt"]}, "non-directory parent"),
+        ({"creations": ["../x"]}, "unsafe"),
+        ({"deletions": ["missing.txt"]}, "missing or non-regular"),
+        ({"deletions": ["d"]}, "missing or non-regular"),
+        ({"deletions": [".git/config"]}, "unsafe"),
+    ],
+)
+def test_score_rejects_bad_creations_and_deletions_as_the_agents_fault(runner, tmp_path, req, why):
+    with pytest.raises(runner.Reject, match=why):
+        _score(runner, tmp_path, {"keep.txt": "k\n", "d/inner.txt": "x\n"}, **req)

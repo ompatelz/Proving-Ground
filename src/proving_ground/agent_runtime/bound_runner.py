@@ -301,6 +301,20 @@ def score(req):
     for rel in hidden:
         full = safe_path(root, rel) if rel else None
         snapshot[rel] = read_text(full) if full and os.path.isfile(full) else None
+    for rel in req.get("creations") or []:  # diff adds: nothing may exist there yet
+        full = safe_path(root, rel)
+        if os.path.lexists(full):
+            raise Reject("add targets an existing path: %r" % (rel,))
+        parts = rel.split("/")
+        for n in range(1, len(parts)):
+            anc = os.path.join(root, *parts[:n])
+            if os.path.lexists(anc) and (os.path.islink(anc) or not os.path.isdir(anc)):
+                raise Reject("add path has a non-directory parent: %r" % (rel,))
+    for rel in req.get("deletions") or []:  # diff deletes: only regular files, never symlinks
+        full = safe_path(root, rel)
+        if not os.path.isfile(full) or os.path.islink(full):
+            raise Reject("delete targets a missing or non-regular file: %r" % (rel,))
+        os.remove(full)
     for rel, content in reps:
         write_text(safe_path(root, rel), content)  # Reject propagates: agent fault
     if submission_patch:
