@@ -128,10 +128,10 @@ def create_app(
             return _plain(binding.bound_view(conn, suite_id, version))
 
     @app.post("/v1/suites/{suite_id}/controls/run", dependencies=[Depends(writer)])
-    def start_controls(suite_id: str, version: str) -> dict[str, Any]:
+    def start_controls(suite_id: str, version: str, generation: str = "1") -> dict[str, Any]:
         def work() -> dict[str, Any]:
             with pool.connection() as conn:
-                return binding.start_control_runs(conn, suite_id, version)
+                return binding.start_control_runs(conn, suite_id, version, generation)
 
         return _once_more(work)
 

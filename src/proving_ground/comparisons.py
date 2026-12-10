@@ -34,21 +34,44 @@ def _tasks_by_hash(conn: Conn, *run_ids: str) -> dict[str, str]:
 
 
 def _controls(conn: Conn, run_ids: list[str]) -> dict[str, Any]:
-    """Trusted-controls evidence for the suite versions behind these runs (one entry per version)."""
-    from proving_ground.binding import controls_state
+    """Trusted-controls evidence behind these runs, checked per run against the scorer environment
+    that actually scored each of its completed trials: a control pass for one image/runner never
+    authorises metrics produced under another."""
+    from proving_ground.binding import controls_state, trial_environment, verified_pairs
 
     seen: dict[tuple[str, str], dict[str, Any]] = {}
     for run_id in run_ids:
         r = conn.execute(
             "SELECT suite_id, suite_version FROM runs WHERE run_id=%s", (run_id,)
         ).fetchone()
-        if r is not None and (r["suite_id"], r["suite_version"]) not in seen:
-            s = controls_state(conn, r["suite_id"], r["suite_version"])
-            seen[(r["suite_id"], r["suite_version"])] = {
-                "suite": f"{r['suite_id']}@{r['suite_version']}",
-                "policy": s["controls_policy"],
-                "verified": s["controls_verified"],
-            }
+        if r is None:
+            continue
+        key = (r["suite_id"], r["suite_version"])
+        entry = seen.setdefault(
+            key,
+            {
+                "suite": f"{key[0]}@{key[1]}",
+                "policy": "",
+                "verified": True,
+                "environment_match": True,
+            },
+        )
+        s = controls_state(conn, *key)
+        entry["policy"] = s["controls_policy"]
+        ok = s["controls_verified"]
+        match = True
+        if ok:
+            covered = verified_pairs(conn, *key)
+            for t in conn.execute(
+                "SELECT t.task_hash, r.provenance FROM trials t JOIN results r USING (trial_id)"
+                " WHERE t.run_id=%s AND t.status='completed'",
+                (run_id,),
+            ).fetchall():
+                if (t["task_hash"], trial_environment(t["provenance"])) not in covered:
+                    match = False
+                    break
+        entry["verified"] = entry["verified"] and ok and match
+        entry["environment_match"] = entry["environment_match"] and (match or not ok)
     suites = list(seen.values())
     return {
         "verified": bool(suites) and all(s["verified"] for s in suites),
@@ -124,12 +147,11 @@ def create_comparison(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
     base, cand = views
     unverified = [
         s["suite"]
+        + ("" if s["environment_match"] else " (scorer environment differs from controls)")
         for s in _controls(conn, [base["run_id"], cand["run_id"]])["suites"]
         if s["policy"] == "required" and not s["verified"]
     ]
-    if (
-        unverified
-    ):  # fail closed: a required-controls suite has no trusted evidence (or it was revoked)
+    if unverified:  # fail closed: no trusted evidence for the environment that scored these runs
         raise Conflict(f"no verified gold/empty controls for {', '.join(unverified)}")
     if base["suite"]["hash"] != cand["suite"]["hash"]:
         raise RegistryError(

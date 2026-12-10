@@ -95,6 +95,7 @@ class Worker:
         self.agent_network = agent_network or os.environ.get("PG_AGENT_NETWORK")
         self.proxy_url = proxy_url or os.environ.get("PG_AGENT_PROXY_URL")
         self.scorer_image, self.scorer_timeout = scorer_image, scorer_timeout
+        self._image_ids: dict[str, tuple[str, float]] = {}
         self.shutdown = threading.Event()
         self._commit = code_commit()
         self._last_sweep = 0.0
@@ -225,6 +226,23 @@ class Worker:
                 claim, "cancelled", None, "run cancelled", [], artifacts, started, ledger
             )
         return self._after_stop(claim, state, started)
+
+    def _image_id(self, image: str) -> str:
+        """Local image ID the scorer tag resolves to right now ('' if unknown): recorded so a moved
+        tag changes the effective scorer environment. Cached briefly to avoid one inspect per trial."""
+        cached = self._image_ids.get(image)
+        if cached is not None and time.monotonic() - cached[1] < 30:
+            return cached[0]
+        try:
+            found = subprocess.run(
+                ["docker", "image", "inspect", "--format", "{{.Id}}", image],
+                capture_output=True, text=True, check=False, timeout=30,
+            )  # fmt: skip
+            image_id = found.stdout.strip() if found.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            image_id = ""
+        self._image_ids[image] = (image_id, time.monotonic())
+        return image_id
 
     def _control_attempt(
         self,
@@ -699,6 +717,7 @@ class Worker:
             "attempt_no": claim["attempt_no"],
             "worker_id": self.worker_id,
             "scorer_image": self.scorer_image,
+            "scorer_image_id": self._image_id(self.scorer_image),
             "declared_scorer_version": claim["spec"]["scorer_version"],
             "scorer_runner_hash": RUNNER_HASH,
             "scorer_outcome": score,
@@ -715,6 +734,7 @@ class Worker:
             provenance |= extra
             provenance["scorer_image"] = extra["task_image"]
             provenance["scorer_runner_hash"] = bound_exec.RUNNER_HASH
+            provenance["scorer_image_id"] = ""  # bound images are digest-pinned
         with self.pool.connection() as conn:
             leases.complete(
                 conn,

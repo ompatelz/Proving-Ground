@@ -8,12 +8,14 @@ import httpx
 import pytest
 from conftest import requires_platform
 from platform_helpers import BASE_AGENT, run_server
+from psycopg.types.json import Jsonb
 from test_api import POLICY, R, W
 from test_worker import drain
 
 from proving_ground import comparisons
 from proving_ground import synthetic_suite as syn
 from proving_ground.api import create_app
+from proving_ground.binding import controls_state
 
 pytestmark = requires_platform
 
@@ -129,7 +131,14 @@ def test_writer_assertions_do_not_verify_and_waived_gates_withhold_pass(api, poo
     assert comp.json()["controls"] == {
         "verified": False,
         "waived": True,
-        "suites": [{"suite": "uc@v1", "policy": "waived", "verified": False}],
+        "suites": [
+            {
+                "suite": "uc@v1",
+                "policy": "waived",
+                "verified": False,
+                "environment_match": True,
+            }
+        ],
     }
     gate = api.post(
         "/v1/gates/check",
@@ -218,3 +227,81 @@ def test_failed_gold_control_fails_closed(api, pool):
     assert state["gold"]["passed"] is False and state["controls_verified"] is False
     gold = _agent(api, "gold-a", syn.gold_patches())
     assert _run(api, gold, "after-failed").status_code == 409
+
+
+def _comparison(api, a, b, rid):
+    return api.post(
+        "/v1/comparisons",
+        json={"client_request_id": rid, "base_run_id": a, "candidate_run_id": b},
+    )
+
+
+def _controls_generation(api, pool, generation):
+    ctl = api.post(
+        "/v1/suites/uc/controls/run", params={"version": "v1", "generation": generation}
+    ).json()
+    assert ctl["generation"] == generation
+    drain(pool, seconds=240)
+    return ctl
+
+
+@pytest.mark.docker
+def test_controls_are_bound_to_the_scorer_environment(api, pool, monkeypatch):
+    from proving_ground import worker
+
+    _import(api)
+    gold = syn.gold_patches()
+    agent_a, agent_b = _agent(api, "gold-a", gold), _agent(api, "gold-b", gold)
+    gen1 = _controls_generation(api, pool, "1")
+    assert _record(api, gen1)["controls_verified"] is True  # runner A
+    # creation-time policy cannot know the environment: runs are accepted, outcomes are checked
+    monkeypatch.setattr(worker, "RUNNER_HASH", "b" * 64)  # a runner upgrade (runner B)
+    rb = {n: _run(api, ag, n).json()["run_id"] for n, ag in (("ba", agent_a), ("bb", agent_b))}
+    drain(pool, seconds=240)
+    refused = _comparison(api, rb["ba"], rb["bb"], "c-b")
+    assert refused.status_code == 409 and "scorer environment differs" in refused.text
+    # a fresh generation re-requests controls under runner B; the same generation is idempotent
+    gen2 = _controls_generation(api, pool, "2")
+    assert gen2["gold_run_id"] != gen1["gold_run_id"]
+    assert (
+        api.post("/v1/suites/uc/controls/run", params={"version": "v1", "generation": "2"}).json()
+        == gen2
+    )
+    state = _record(api, gen2)
+    assert state["controls_verified"] is True and len(state["controls_environments"]) == 2
+    assert _comparison(api, rb["ba"], rb["bb"], "c-b2").status_code == 201
+    # mixed environments: gold from runner A (gen 1) with empty from runner B (gen 2) never verifies
+    mixed = api.post(
+        "/v1/suites/controls",
+        json={
+            "suite_id": "uc",
+            "version": "v1",
+            "gold_run_id": gen1["gold_run_id"],
+            "empty_run_id": gen2["empty_run_id"],
+        },
+    ).json()
+    assert mixed["empty"]["passed"] is False  # recorded as failed: environments differ
+    assert api.get("/v1/suites/uc", params={"version": "v1"}).json()["controls_verified"] is True
+    # a later failing attempt in runner B's environment revokes B but leaves A's evidence alone
+    with pool.connection() as c:
+        row = c.execute(
+            "SELECT detail FROM suite_controls WHERE run_id=%s", (gen2["gold_run_id"],)
+        ).fetchone()
+        c.execute(
+            "INSERT INTO suite_controls (suite_id, version, kind, run_id, passed, detail,"
+            " attested_by) VALUES ('uc','v1','gold',%s,false,%s,'test')",
+            (gen2["gold_run_id"], Jsonb(row["detail"])),
+        )
+        envs = controls_state(c, "uc", "v1")["controls_environments"]
+    assert [e["env_hash"] for e in envs] == [gen1_env(pool, gen1)]
+    assert (
+        _comparison(api, rb["ba"], rb["bb"], "c-b3").status_code == 409
+    )  # B-scored rows lose cover
+
+
+def gen1_env(pool, gen):
+    with pool.connection() as c:
+        return c.execute(
+            "SELECT detail->>'env_hash' h FROM suite_controls WHERE run_id=%s",
+            (gen["gold_run_id"],),
+        ).fetchone()["h"]
