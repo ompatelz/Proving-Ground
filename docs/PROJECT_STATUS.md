@@ -50,15 +50,32 @@ Evidence commit **5955ad4** (#18); #27 merged afterwards and only changes test/b
   gold 2/2 resolved, empty 0/2 resolved, `controls_verified: true`; a fixture agent resolved 2/2 and a tamper agent
   0/2. These are fixtures proving the pipeline, not agent capability.
 * **Dashboard on live API data, desktop browser:** runs, run, trial, comparison, not-found, empty and error states
-  render; hostile HTML did not execute and a fake secret was not shown. **390 px mobile was not verified**
-  (the browser tool could not set the viewport).
+  render; hostile HTML did not execute and a fake secret was not shown. A **real 390x844 @2x and 1280x800 viewport**
+  (Chrome DevTools Protocol device-metrics override; `--window-size` alone is not enough) was then checked on all
+  7 routes: no horizontal overflow and nav clicks worked, but long unbroken provenance text was **clipped** in the
+  suite-provenance cards. Reproduced, fixed in dashboard PR #31 (`.facts` wrapping, merged) and re-checked clean. Reusable check: `dashboard/tools/viewport_check.mjs` (hardened in #31, merged, with deadlines and owned-Chrome cleanup; re-run live at 390 and 1280 px, clean).
 * **Real GitHub runner** (#24-#26): two action invocations reuse the base and start fresh candidates; the composite
   refuses synthetic rendering by default and succeeds with `allow-synthetic-summary: true`.
 * Earlier Anvil full-run failure (92c7ff8, `launch_failed` exit 125) was a container-name conflict on a shared
   Docker engine; fixed by #22, not by retries.
 * One clean-checkout install and Compose demo was observed by the platform author on 5955ad4 (sync 6 s, build 3 s,
   Compose healthy in 74 s, demo 56 s); not repeated here and not a performance guarantee.
-* Incident: the hand-started API and worker exited silently once during the browser session; restarted, cause unknown.
+* **Silent API/worker exit (investigated; no product crash reproduced; cause unknown):** once, hand-started API and worker
+  processes vanished with no traceback and no shutdown message. Controlled tests on 2026-12-10: processes started with
+  `Start-Process` or a bash `( cmd & )` under a logging wrapper survived many tool calls and a tool call that was
+  moved to the background after its 2-minute limit. A deliberate hard `Stop-Process` produced a signature of the same
+  shape (wrapper logs exit code 4294967295, no traceback, no `Shutting down`), and a restart on the same database kept
+  all 4 runs. This is **consistent with** an external hard termination, but a matching signature does not prove the
+  original exit was external and does not exclude a native or product crash. The original cause and any terminating
+  process are **unknown**, and nothing logged them. Recommendation: run long-lived services under a supervisor
+  (`docker compose`, a service manager); the worker already exits cleanly on SIGINT/SIGTERM.
+* **Investigation incident (by the investigating worker):** during that investigation one broad command,
+  `Get-Process proving-ground | Stop-Process`, was issued, which violates the exact-PID rule. It exited 255 and the
+  investigator's own processes were still alive afterwards, so it most likely stopped nothing, but its effect is
+  **uncertain**: it could in principle have matched other agents' `proving-ground` processes. The coordinator asked the other workers about impacts around 16:10 IST: the core worker (an uninterrupted
+  812-pass test run) and the analysis worker (an uninterrupted 873-pass test run, no long-lived services) both
+  confirmed no impact on their task-owned processes. That is a report from two workers, not broader proof of no
+  impact, and the original API/worker exit cause remains unknown. All later cleanup used exact PIDs.
 
 ## Remaining requirements
 
@@ -68,12 +85,12 @@ F13 (no trace-reasoning test, no per-artifact policy), F17 (MDE assumptions supp
 flake detection), F19 (no human labels).
 
 * **Implementable now:** F13 test, F5 policy input, F6 diffs, F9 separate runner, a real-harness log parser, MDE default
-  set, a true 390 px check, token rotation notes.
+  set, token rotation notes.
 * **Needs an owner decision or a human:** dataset terms review, the first capped real-provider spend, human labelling,
   a gate comment on a real pull request.
 * **Unavailable external dependencies:** paid provider key and budget, the public dataset and images, human labellers,
   Anvil with a model.
-* PR #28 (top-level `--help` lists platform subcommands) is reviewed but not merged.
+* PR #28 (top-level `--help` lists platform subcommands) is merged (#28).
 
 ## Limitations that stay true
 
