@@ -51,7 +51,9 @@ networks:
   backend: {}
   egress: {}
   # Agent sandboxes join only this network; "internal" has no route out, so the proxy is the only
-  # reachable host. Worker env: PG_AGENT_NETWORK=pg-agents PG_AGENT_PROXY_URL=http://budget-proxy:8081
-  agents: {name: pg-agents, internal: true}
+  # reachable host. The Docker network name is global to the engine, so it is overridable (default
+  # pg-agents) to run several projects side by side. Worker env must match it:
+  # PG_AGENT_NETWORK=${PG_AGENT_NETWORK:-pg-agents} PG_AGENT_PROXY_URL=http://budget-proxy:8081
+  agents: {name: "${PG_AGENT_NETWORK:-pg-agents}", internal: true}
 volumes:
   pgdata: {}

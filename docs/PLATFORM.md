@@ -47,6 +47,25 @@ uv run proving-ground demo --api http://127.0.0.1:8000     # synthetic suite, 3 
 ```
 The worker runs on the host (it needs the Docker engine); a containerized worker is not built.
 
+### Several projects on one Docker engine
+Container, volume and default network names are prefixed by the Compose project, but the agents network is
+engine-global (`pg-agents` by default), so a second project would collide with the first. Give each project its
+own project name (`-p`), host ports, and `PG_AGENT_NETWORK`; each project gets its own `pgdata` volume. The worker
+must use the same `PG_AGENT_NETWORK` as the project it serves.
+```
+# project "alpha": ports 5432/8000, network pg-agents (the defaults)
+docker compose -p alpha --env-file alpha.env up -d --build
+# project "beta": distinct ports and network
+printf 'PG_DB_PORT=5433
+PG_API_PORT=8001
+PG_AGENT_NETWORK=pg-agents-beta
+' | cat .env - > beta.env
+docker compose -p beta --env-file beta.env up -d --build
+PG_AGENT_NETWORK=pg-agents-beta PG_DATABASE_URL=postgresql://pg:pg-dev-password@127.0.0.1:5433/pg   uv run proving-ground worker --slots 4
+docker compose -p beta --env-file beta.env down -v        # removes only beta (and its volume)
+```
+Leaving `PG_AGENT_NETWORK` unset keeps the previous behaviour (`pg-agents`).
+
 ## Reproduce the verification
 ```
 docker pull python:3.12-slim postgres:17-alpine && docker build -t proving-ground:dev .
