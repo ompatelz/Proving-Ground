@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import uuid
 from pathlib import Path
 
 import pytest
@@ -462,7 +463,9 @@ needs_image = pytest.mark.skipif(
 
 def _in_sandbox(command, bundle_text, name):
     return sandbox.run_agent(
-        name=name,
+        # unique per call: several sessions/CI jobs can share one Docker engine, and a fixed name
+        # makes `docker run` exit 125 (name conflict) while another run holds it
+        name=f"{name}-{uuid.uuid4().hex[:8]}",
         labels={"pg.test": "anvil"},
         image="pg-anvil-adapter:local",
         command=command,
