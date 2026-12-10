@@ -11,8 +11,41 @@ An agent is run as one container per attempt: image from the registration, comma
   (OpenAI-compatible, `max_tokens` required, 402 = budget exhausted).
 - **stdout**: exactly one line = `PG_AGENT_MARKER` value verbatim + JSON
   `{"replacements":[[path,content],...],"trace":[{"kind","summary"}]}`. Only writable paths are
-  accepted; everything else on stdout/stderr is bounded, redacted log text.
+  accepted; everything else on stdout/stderr is bounded, redacted log text. A unified-diff form is
+  also accepted: see *Submission formats* below.
 - **exit**: 0 on a produced patch (may be empty), nonzero otherwise. Timeouts are enforced by the worker.
+
+## Submission formats
+
+An agent returns exactly one of these (never both, no other keys besides `trace`):
+
+1. **Full-file replacements** (unchanged): `{"replacements": [[path, content], ...], "trace": [...]}`.
+2. **Unified diff** (`pg-unified-diff/1`):
+   `{"patch": {"format": "pg-unified-diff/1", "diff": "<unified diff text>"}, "trace": [...]}`.
+   The platform (not the agent, and no `patch`/`git` process) applies it in pure Python to the exact
+   baseline the agent was shown: for synthetic tasks the task files, for bound tasks the exported
+   repository files. Application is exact: hunk line numbers, counts, context and removed lines must
+   match at the stated position, with no offset search or fuzz, and `\ No newline at end of file`
+   markers must agree with the baseline. Anything else is a deterministic `agent_error`
+   ("invalid submission: ..."), never a platform fault, and the raw diff is kept as the
+   `submission_diff` artifact next to the applied `patch` artifact.
+
+Accepted grammar: optional `diff --git a/P b/P`, `index ...` and `new file mode 100644` /
+`deleted file mode 100644` headers, then `--- a/P` + `+++ b/P` (modify), `--- /dev/null` + `+++ b/P`
+(add, one `@@ -0,0 +1,N @@` hunk) or `--- a/P` + `+++ /dev/null` (delete, every line removed). The `a/`
+and `b/` prefixes are required, the text must be UTF-8 and end with a newline.
+Rejected: renames and copies, mode changes, symlinks, binary patches and NUL bytes, adding or deleting
+an empty file, a path that is empty, absolute, drive/Windows-style (`\`, `:`), contains `.`/`..`
+segments or a `.git` component, duplicate or case-insensitively conflicting targets, a modify or
+delete of a file that was not exported (binary, oversized, symlink, skipped), an add over an existing
+path (or one that needs an existing file as a directory), and any edit of a *protected* path (the
+hidden `test_files` keys and `test_patch` targets of a bound task).
+Limits (fixed, not widened for diffs): diff <= 400,000 bytes, <= 20 files, <= 200 hunks, each resulting
+file <= 256,000 bytes and all results <= 900,000 bytes. Synthetic tasks accept modifications of their
+declared writable files only. For bound tasks the scorer is also told which paths were added (they
+must not exist in the image repository, nor have a non-directory parent) and which were deleted
+(must be regular files); the hidden tests are restored as before.
+The in-repo `mock` adapter returns a diff for tasks listed in `config.diffs` ({task_id: diff text}).
 
 Anvil is not required to exist: `agent_runtime/run.py mock` is a conforming reference. No Anvil
 integration has been run.

@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any
 
+from proving_ground import patching
+
 MAX_RESULT_LINE = 1_000_000
 LOG_TAIL_BYTES = 16_384
 MAX_TRACE_EVENTS = 500
@@ -49,6 +51,33 @@ def agent_command(adapter: str, config: dict[str, Any]) -> list[str]:
     if adapter == "anvil":
         return list(config.get("command") or ["anvil-pg-adapter"])  # documented default
     return ["python", "-B", "-c", AGENT_SOURCE, adapter]
+
+
+def parse_submission(
+    line: str, marker: str, secrets: tuple[str, ...]
+) -> tuple[list[list[str]] | str, list[dict[str, Any]]]:
+    """Like :func:`parse_result`, but also accepts the versioned diff form.
+
+    Returns ``(replacements, trace)`` or, for ``{"patch": {"format": "pg-unified-diff/1",
+    "diff": ...}, "trace": ...}``, ``(diff_text, trace)`` (a ``str``) for the host to apply."""
+    try:
+        data = json.loads(line[len(marker) :])
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("agent result is not valid JSON") from exc
+    if isinstance(data, dict) and set(data) == {"patch", "trace"}:
+        patch = data["patch"]
+        if (
+            not isinstance(patch, dict)
+            or set(patch) != {"format", "diff"}
+            or patch["format"] != patching.FORMAT
+            or not isinstance(patch["diff"], str)
+        ):
+            raise ValueError(f"patch must be exactly {{format: {patching.FORMAT!r}, diff: str}}")
+        _, trace = parse_result(
+            marker + json.dumps({"replacements": [], "trace": data["trace"]}), marker, secrets
+        )
+        return patch["diff"], trace
+    return parse_result(line, marker, secrets)
 
 
 def parse_result(

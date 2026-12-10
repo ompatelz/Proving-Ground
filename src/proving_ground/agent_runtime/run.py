@@ -6,7 +6,10 @@ Adapter contract (the same for mock, naive and Anvil):
   env     PG_PROXY_URL / PG_PROXY_TOKEN (short-lived, trial-scoped), PG_AGENT_MARKER, PG_ATTEMPT_NO.
           No provider key exists in the container.
   stdout  exactly one line: the PG_AGENT_MARKER env value verbatim, then JSON
-          {"replacements": [[path, content], ...], "trace": [{"kind", "summary"}, ...]}.
+          {"replacements": [[path, content], ...], "trace": [{"kind", "summary"}, ...]}
+          or, instead of replacements, the versioned diff form
+          {"patch": {"format": "pg-unified-diff/1", "diff": "<unified diff>"}, "trace": [...]}
+          (strict grammar and limits: docs/ADAPTERS.md; the host applies it, never the agent).
           Everything else on stdout/stderr is untrusted, bounded log text.
   exit    0 on a produced patch (possibly empty); nonzero otherwise.
 """
@@ -65,6 +68,16 @@ def emit(replacements: list[Any], trace: list[Any]) -> int:
     return 0
 
 
+def emit_diff(diff: str, trace: list[Any]) -> int:
+    patch = {"format": "pg-unified-diff/1", "diff": diff}
+    print(
+        os.environ["PG_AGENT_MARKER"]
+        + json.dumps({"patch": patch, "trace": trace}, separators=(",", ":")),
+        flush=True,
+    )
+    return 0
+
+
 def parse_files(text: str, writable: list[str]) -> list[Any]:
     found = re.findall(r'<file path="([^"]+)">\n?(.*?)</file>', text, re.S)
     return [[path, content] for path, content in found if path in writable]
@@ -93,6 +106,9 @@ def mock(bundle: dict[str, Any]) -> int:
         trace.append({"kind": "llm", "summary": f"call {i} -> {status}"})
         if status != 200:
             return 4
+    diff = config.get("diffs", {}).get(task["task_id"])
+    if diff is not None:  # scripted unified-diff submission (config.diffs: {task_id: diff text})
+        return emit_diff(diff, trace)
     return emit(config.get("patches", {}).get(task["task_id"], []), trace)
 
 

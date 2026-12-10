@@ -17,7 +17,7 @@ from typing import Any
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from proving_ground import bound_exec, budget, leases, sandbox
+from proving_ground import bound_exec, budget, leases, patching, sandbox
 from proving_ground.binding import parse_manifest
 from proving_ground.contracts import Submission, fingerprint
 from proving_ground.db import Conn, deployment_id, make_pool
@@ -216,6 +216,27 @@ class Worker:
             return self._after_stop(claim, state, started)
         self._finish_bound(claim, plan, score, {}, started, None, f"control_{control}")
 
+    def _apply_diff(
+        self,
+        claim: dict[str, Any],
+        plan: dict[str, Any] | None,
+        task: Any,
+        diff: str,
+        baseline: dict[str, str],
+    ) -> patching.AppliedPatch:
+        """Apply a pg-unified-diff/1 submission to the exported baseline (PatchError if invalid)."""
+        if plan is None:  # synthetic task: only its declared writable files, modifications only
+            return patching.apply_diff(
+                diff, baseline, allowed=set(task.writable_paths), allow_add_delete=False
+            )
+        with self.pool.connection() as conn:
+            hidden = conn.execute(
+                "SELECT test_patch, test_files FROM task_hidden"
+                " WHERE suite_id=%s AND version=%s AND task_id=%s",
+                (claim["suite_id"], claim["suite_version"], claim["task_id"]),
+            ).fetchone()
+        return patching.apply_diff(diff, baseline, protected=patching.protected_paths(hidden or {}))
+
     def _score_bound(
         self,
         claim: dict[str, Any],
@@ -224,6 +245,8 @@ class Worker:
         reps: list[list[str]] | None,
         gold: bool,
         stop: threading.Event,
+        deletions: list[str] | None = None,
+        creations: list[str] | None = None,
     ) -> Score:
         with self.pool.connection() as conn:
             hidden = conn.execute(
@@ -241,6 +264,8 @@ class Worker:
             plan,
             hidden,
             replacements=reps,
+            deletions=deletions,
+            creations=creations,
             gold=gold,
             name=f"pg-score-{claim['trial_id'][:12]}-{claim['attempt_no']}-{uuid.uuid4().hex[:6]}",
             labels={
@@ -359,7 +384,9 @@ class Worker:
         if why_not:
             return self._finish(claim, "scorer_error", None, why_not, [], {}, started)
         runnable = ""
+        baseline: dict[str, str] = {}
         if plan is None:
+            baseline = dict(task.files)
             bundle = json.dumps(
                 {
                     "task": {
@@ -391,6 +418,7 @@ class Worker:
                 return self._finish(claim, "scorer_error", None, exported.error, [], {}, started)
             if exported.error:
                 return self._infra(claim, exported.error)
+            baseline = exported.files
             bundle = json.dumps(
                 {
                     "task": {
@@ -457,7 +485,7 @@ class Worker:
                 claim, status, False, f"agent exit={run.exit_code}", [], artifacts, started, ledger
             )
         try:
-            reps, trace = sandbox.parse_result(run.result_lines[0], marker, (token,))
+            submission, trace = sandbox.parse_submission(run.result_lines[0], marker, (token,))
         except ValueError as exc:
             return self._finish(
                 claim,
@@ -469,12 +497,33 @@ class Worker:
                 started,
                 ledger,
             )
+        deletions: list[str] = []
+        creations: list[str] = []
+        if isinstance(
+            submission, str
+        ):  # versioned unified diff: applied here, exactly or not at all
+            artifacts["submission_diff"] = submission.encode()
+            try:
+                applied = self._apply_diff(
+                    claim, plan, task if plan is None else None, submission, baseline
+                )
+            except patching.PatchError as exc:
+                artifacts["trace"] = json.dumps(trace).encode()
+                return self._finish(
+                    claim, "agent_error", False, f"invalid submission: {exc}", [], artifacts,
+                    started, ledger,
+                )  # fmt: skip
+            reps, deletions, creations = applied.replacements, applied.deletions, applied.creations
+        else:
+            reps = submission
         artifacts["patch"] = json.dumps(reps, sort_keys=True).encode()
         artifacts["trace"] = json.dumps(trace).encode()
         if plan is not None:
             if state["hb"] != "ok":
                 return self._after_stop_with(claim, state, artifacts, started, ledger)
-            bound_score = self._score_bound(claim, plan, runnable, reps, False, stop)
+            bound_score = self._score_bound(
+                claim, plan, runnable, reps, False, stop, deletions, creations
+            )
             if state["hb"] != "ok":
                 return self._after_stop_with(claim, state, artifacts, started, ledger)
             return self._finish_bound(

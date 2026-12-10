@@ -128,8 +128,9 @@ to the pinned digest and label, otherwise the trial is `scorer_error`, not an ag
    text files (<=2000 files, <=8 MB, <=256 KB each) and the worker builds the agent bundle from them
    plus `issue_text`. Hints, gold and tests are never sent.
 2. Agent: unchanged sandbox and budget proxy. The submission is full-file replacements of existing
-   or new paths (`replacements`); unified-diff submissions are not accepted. Paths that are
-   unsafe, under `.git`, symlinks or outside the repo make the trial `agent_error`.
+   or new paths (`replacements`), or a strict `pg-unified-diff/1` patch that the host applies to the
+   exported baseline (see `docs/ADAPTERS.md`, *Submission formats*). Paths that are
+   unsafe, under `.git`, symlinks or outside the repo, and any invalid diff, make the trial `agent_error`.
 3. Score: a *fresh* container from the same image: no network, no host mounts, all caps dropped,
    non-root (uid 65534), **read-only root filesystem**, memory/CPU/PID caps from the plan. The only
    writable places are a 32 MB `/tmp` and a `/work` tmpfs of `memory_mb/2 - 32` MB, so all scratch
@@ -158,7 +159,8 @@ execution (`scorer_error`); limits above the server ceilings (4096 MB, 4 CPUs, 1
 lowered and the effective limits are stored in each result's provenance. Hostile repository code
 shares the container with the scoring command and could forge the case report: the threat model is
 cooperative or merely buggy agents, not an adversary that has code execution in the scorer. The
-unified-diff applier is strict (text only, exact context, no renames or binary hunks).
+unified-diff submission applier (`patching.py`) and the hidden-test `test_patch` applier in the runner are both strict
+(text only, exact context, no renames or binary hunks).
 
 **Controls.** `POST /v1/suites/{id}/controls/run?version=` creates (idempotently) a gold and an empty
 run using server-created agents (adapter `control_gold` / `control_empty`, which `POST /v1/agents`
