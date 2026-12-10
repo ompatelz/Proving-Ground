@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
 
 from proving_ground import leases, registry
 from proving_ground import synthetic_suite as syn
@@ -39,6 +41,7 @@ from proving_ground.db import Conn, make_pool, migrate
 
 MAX_TRIALS = 20_000  # resource bound: refuse bigger workloads
 MAX_WORKERS = 64
+SHUTDOWN_GRACE_S = 10.0  # bounded wait for threads/pool after a stop request
 TASKS_PER_SEED = len(syn.tasks())
 SCHEMA = "pg-queue-benchmark/1"
 LABEL = "QUEUE-ONLY microbenchmark: not end-to-end agent throughput, not benchmark quality"
@@ -56,6 +59,7 @@ class Config:
     retry_rate: float = 0.0  # probability an attempt is reported as an infra failure (retried)
     work_ms: float = 0.0  # fixture "service time" slept between claim and complete
     lease_s: int = 60
+    deadline_s: float = 600.0  # overall wall-clock bound; stop + report failure when exceeded
 
     def validate(self) -> None:
         ints = ("trials", "runs", "workers", "concurrency", "max_attempts", "warmup", "lease_s")
@@ -77,12 +81,14 @@ class Config:
             )
         if not 0 <= self.warmup < self.trials:
             raise ValueError("warmup must be in [0, trials)")
-        for name in ("retry_rate", "work_ms"):
+        for name in ("retry_rate", "work_ms", "deadline_s"):
             value = getattr(self, name)
             if not isinstance(value, int | float) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be a finite non-negative number")
         if self.retry_rate >= 1 or self.work_ms > 1000:
             raise ValueError("retry_rate must be < 1 and work_ms <= 1000")
+        if not 1 <= self.deadline_s <= 7200:
+            raise ValueError("deadline_s must be in [1, 7200]")
 
 
 # -- statistics ---------------------------------------------------------------------------------
@@ -132,15 +138,17 @@ def isolated_database(admin_url: str | None) -> Iterator[tuple[str, dict[str, An
     """Yield (database url, info). Owns a throwaway container, or a fresh database on a server."""
     if admin_url:
         name = f"bench_{uuid.uuid4().hex[:10]}"
+        ident = sql.Identifier(name)
         with psycopg.connect(admin_url, autocommit=True) as conn:
-            conn.execute(f"CREATE DATABASE {name}")
-        url = admin_url.rsplit("/", 1)[0] + "/" + name
+            conn.execute(sql.SQL("CREATE DATABASE {}").format(ident))
+        # conninfo parsing (URI + query, or keyword DSN) with dbname forced to the created database
+        url = make_conninfo(admin_url, dbname=name)
         try:
             migrate(url)
             yield url, {"mode": "fresh database on supplied server", "database": name}
         finally:
             with psycopg.connect(admin_url, autocommit=True) as conn:
-                conn.execute(f"DROP DATABASE {name} WITH (FORCE)")
+                conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(ident))
         return
     container = f"pg-bench-{uuid.uuid4().hex[:8]}"
     started = _docker(
@@ -283,6 +291,7 @@ def run_benchmark(db_url: str, cfg: Config, db_info: dict[str, Any]) -> dict[str
         empty_polls = 0
         none_while_queued = 0
         stop_sampler = threading.Event()
+        stop = threading.Event()  # set on deadline or first worker error; workers exit promptly
         db_max_running: Counter[str] = Counter()
 
         def sampler() -> None:
@@ -304,7 +313,7 @@ def run_benchmark(db_url: str, cfg: Config, db_info: dict[str, Any]) -> dict[str
         def worker(wid: int) -> None:
             nonlocal duplicates, empty_polls, none_while_queued
             name = f"bench-{wid}"
-            while True:
+            while not stop.is_set():
                 a = time.perf_counter()
                 try:
                     with pool.connection() as c:
@@ -312,6 +321,7 @@ def run_benchmark(db_url: str, cfg: Config, db_info: dict[str, Any]) -> dict[str
                 except Exception as exc:  # noqa: BLE001 - recorded, never hidden
                     with lock:
                         errors.append(f"claim: {type(exc).__name__}: {exc}")
+                    stop.set()
                     return
                 b = time.perf_counter()
                 if claim is None:
@@ -322,7 +332,7 @@ def run_benchmark(db_url: str, cfg: Config, db_info: dict[str, Any]) -> dict[str
                         empty_polls += 1
                         if queued:  # nothing claimable returned although work was queued
                             none_while_queued += 1
-                    time.sleep(0.002)
+                    stop.wait(0.002)
                     continue
                 rid, tid = claim["run_id"], claim["trial_id"]
                 with lock:
@@ -333,7 +343,7 @@ def run_benchmark(db_url: str, cfg: Config, db_info: dict[str, Any]) -> dict[str
                 rng = random.Random(f"{key}:{claim['attempt_no']}")
                 fail = rng.random() < cfg.retry_rate
                 if cfg.work_ms:
-                    time.sleep(cfg.work_ms / 1000)
+                    stop.wait(cfg.work_ms / 1000)
                 outcome = "infra_retry" if fail else "completed"
                 with lock:
                     inflight[rid] -= 1
@@ -359,6 +369,7 @@ def run_benchmark(db_url: str, cfg: Config, db_info: dict[str, Any]) -> dict[str
                 except Exception as exc:  # noqa: BLE001
                     with lock:
                         errors.append(f"finish: {type(exc).__name__}: {exc}")
+                    stop.set()  # trial stays running (never reaped here)
                     return
                 c1 = time.perf_counter()
                 with lock:
@@ -379,9 +390,28 @@ def run_benchmark(db_url: str, cfg: Config, db_info: dict[str, Any]) -> dict[str
 
         sample = threading.Thread(target=sampler, daemon=True)
         sample.start()
-        threads = [threading.Thread(target=worker, args=(i,)) for i in range(cfg.workers)]
+        threads = [
+            threading.Thread(target=worker, args=(i,), daemon=True) for i in range(cfg.workers)
+        ]
         [t.start() for t in threads]
-        [t.join() for t in threads]
+        deadline = t0 + cfg.deadline_s
+        for t in threads:
+            t.join(max(0.0, deadline - time.perf_counter()))
+        stopped = "complete"
+        if any(t.is_alive() for t in threads):
+            stopped = "deadline"
+            stop.set()
+            with lock:
+                errors.append(f"deadline: {cfg.deadline_s}s exceeded; stop requested")
+            grace = time.perf_counter() + SHUTDOWN_GRACE_S
+            for t in threads:
+                t.join(max(0.0, grace - time.perf_counter()))
+            stuck = sum(t.is_alive() for t in threads)
+            if stuck:
+                with lock:
+                    errors.append(f"shutdown: {stuck} worker thread(s) still blocked after grace")
+        elif errors:
+            stopped = "worker_error"
         stop_sampler.set()
         sample.join(timeout=5)
         elapsed = time.perf_counter() - t0
@@ -391,10 +421,11 @@ def run_benchmark(db_url: str, cfg: Config, db_info: dict[str, Any]) -> dict[str
             )
             env = environment(c, db_info)
         return _report(
-            cfg, env, rows, invariants, elapsed, empty_polls, none_while_queued, errors, run_ids
-        )
+            cfg, env, rows, invariants, elapsed, empty_polls, none_while_queued, errors, run_ids,
+            stopped,
+        )  # fmt: skip
     finally:
-        pool.close()
+        pool.close(timeout=SHUTDOWN_GRACE_S)
 
 
 def _invariants(
@@ -489,6 +520,7 @@ def _report(
     none_while_queued: int,
     errors: list[str],
     run_ids: list[str],
+    stopped: str,
 ) -> dict[str, Any]:
     first = sorted((r for r in rows if r["attempt_no"] == 1), key=lambda r: r["claim_return_s"])
     measured = first[cfg.warmup :]
@@ -527,8 +559,10 @@ def _report(
             "worker_errors": len(errors),
             "retries_injected": sum(1 for r in rows if r["outcome"] == "infra_retry"),
         },
+        "stop_reason": stopped,  # complete | worker_error | deadline
+        "errors": errors,
         "invariants": invariants,
-        "all_invariants_ok": all(v["ok"] for v in invariants.values()),
+        "all_invariants_ok": all(v["ok"] for v in invariants.values()) and stopped == "complete",
         "attempts": rows,
     }
 
@@ -558,13 +592,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--warmup", type=int, default=d.warmup)
     p.add_argument("--retry-rate", type=float, default=d.retry_rate)
     p.add_argument("--work-ms", type=float, default=d.work_ms)
+    p.add_argument("--deadline-s", type=float, default=d.deadline_s, help="overall time bound")
     p.add_argument("--repeat", type=int, default=1, help="fresh database per repetition")
     p.add_argument("--out", type=Path, default=Path("artifacts/benchmarks"))
     p.add_argument("--admin-url", default=None, help="server to create a fresh database on")
     a = p.parse_args(argv)
     cfg = Config(
         a.trials, a.runs, a.workers, a.concurrency, a.max_attempts, a.seed, a.warmup,
-        a.retry_rate, a.work_ms,
+        a.retry_rate, a.work_ms, deadline_s=a.deadline_s,
     )  # fmt: skip
     try:
         cfg.validate()
@@ -581,12 +616,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         tag = f"queue-{stamp}-w{cfg.workers}-r{cfg.runs}-t{cfg.trials}-rep{i + 1}"
         paths = write_outputs(report, a.out, tag)
         s = report["summary"]
-        print(
-            f"{tag}: {s['throughput_trials_per_s_measured']:.1f} trials/s measured, "
-            f"start p50/p95/p99 = {s['schedule_to_start_ms']['p50']:.0f}/"
-            f"{s['schedule_to_start_ms']['p95']:.0f}/{s['schedule_to_start_ms']['p99']:.0f} ms, "
-            f"invariants {'OK' if report['all_invariants_ok'] else 'FAILED'} -> {paths[0]}"
+        st = s["schedule_to_start_ms"]
+        stats = (
+            f"start p50/p95/p99 = {st['p50']:.0f}/{st['p95']:.0f}/{st['p99']:.0f} ms"
+            if st["n"]
+            else "no measured samples"
         )
+        print(
+            f"{tag}: {s['throughput_trials_per_s_measured']:.1f} trials/s measured, {stats}, "
+            f"invariants {'OK' if report['all_invariants_ok'] else 'FAILED'} "
+            f"(stop: {report['stop_reason']}) -> {paths[0]}"
+        )
+        for err in report["errors"]:
+            print(f"  error: {err}", file=sys.stderr)
         bad += 0 if report["all_invariants_ok"] else 1
     return 1 if bad else 0
 

@@ -1,11 +1,16 @@
 """Smoke tests for the queue-only benchmark tool (tools/benchmark_queue.py). Small, deterministic
 in outcomes and invariants; timings are never asserted."""
 
+import contextlib
 import sys
+import threading
+import time
 from pathlib import Path
 
+import psycopg
 import pytest
 from conftest import requires_platform
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import benchmark_queue as bq  # noqa: E402
@@ -93,3 +98,78 @@ def test_fixture_outcomes_are_deterministic_for_a_seed(db_url, pg_admin_url, tmp
     assert (
         shape(first) == shape(second) and first["all_invariants_ok"] and second["all_invariants_ok"]
     )
+
+
+@requires_platform
+def test_finish_fault_stops_peers_and_reports_failure(db_url, monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("injected finish fault")
+
+    monkeypatch.setattr(bq.leases, "complete", boom)
+    cfg = bq.Config(trials=24, runs=2, workers=3, concurrency=2, warmup=0, deadline_s=60)
+    t = time.perf_counter()
+    rep = bq.run_benchmark(db_url, cfg, {})
+    assert time.perf_counter() - t < 30  # peers stopped instead of polling forever
+    assert rep["stop_reason"] == "worker_error" and rep["all_invariants_ok"] is False
+    assert any("injected finish fault" in e for e in rep["errors"])
+    assert rep["invariants"]["none_pending"]["ok"] is False  # the faulted trial was not reaped
+    assert rep["invariants"]["no_worker_errors"]["ok"] is False
+
+
+@requires_platform
+def test_deadline_bounds_a_stuck_worker(db_url, monkeypatch):
+    release = threading.Event()
+    monkeypatch.setattr(bq, "SHUTDOWN_GRACE_S", 0.5)
+    monkeypatch.setattr(bq.leases, "complete", lambda *_a, **_k: release.wait(60))
+    cfg = bq.Config(trials=24, runs=2, workers=2, concurrency=2, warmup=0, deadline_s=1)
+    t = time.perf_counter()
+    try:
+        rep = bq.run_benchmark(db_url, cfg, {})
+    finally:
+        release.set()
+    assert time.perf_counter() - t < 30
+    assert rep["stop_reason"] == "deadline" and rep["all_invariants_ok"] is False
+    assert any(e.startswith("deadline:") for e in rep["errors"])
+    assert rep["invariants"]["none_pending"]["ok"] is False
+
+
+def test_cli_exits_nonzero_and_prints_errors_on_failure(monkeypatch, tmp_path, capsys):
+    @contextlib.contextmanager
+    def fake_db(_url):
+        yield "x", {}
+
+    fake = {
+        "stop_reason": "deadline", "all_invariants_ok": False, "errors": ["deadline: boom"],
+        "attempts": [],
+        "summary": {"throughput_trials_per_s_measured": 0.0, "schedule_to_start_ms": {"n": 0}},
+    }  # fmt: skip
+    monkeypatch.setattr(bq, "isolated_database", fake_db)
+    monkeypatch.setattr(bq, "run_benchmark", lambda *_a: fake)
+    assert bq.main(["--out", str(tmp_path)]) == 1
+    cap = capsys.readouterr()
+    assert "FAILED" in cap.out and "deadline: boom" in cap.err
+
+
+@requires_platform
+@pytest.mark.parametrize("style", ["uri_query", "keyword"])
+def test_admin_url_parsing_cannot_redirect_and_cleanup_drops_only_created_db(pg_admin_url, style):
+    info = conninfo_to_dict(pg_admin_url)
+    admin = (
+        pg_admin_url + ("&" if "?" in pg_admin_url else "?") + "application_name=bq_test"
+        if style == "uri_query"
+        else make_conninfo(pg_admin_url, application_name="bq_test")
+    )
+    with bq.isolated_database(admin) as (url, meta):
+        created = meta["database"]
+        assert conninfo_to_dict(url)["dbname"] == created != info["dbname"]
+        with psycopg.connect(url) as c:
+            assert c.execute("SELECT current_database()").fetchone()[0] == created
+    with psycopg.connect(pg_admin_url, autocommit=True) as c:
+        names = {r[0] for r in c.execute("SELECT datname FROM pg_database")}
+    assert created not in names and info["dbname"] in names
+
+
+def test_max_deadline_is_validated():
+    for bad in (0, 0.5, 7201, float("nan")):
+        with pytest.raises(ValueError):
+            bq.Config(deadline_s=bad).validate()

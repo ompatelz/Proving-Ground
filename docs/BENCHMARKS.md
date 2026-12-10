@@ -21,6 +21,18 @@ and checks invariants afterwards.
   `max_attempts`; no open attempts; per-run concurrency cap (client-side and DB-sampled); artifact rows/counters;
   no worker errors.
 
+## Bounds and failure behaviour
+
+- `--deadline-s` (default 600, 1..7200) is an overall wall-clock bound. On deadline, or on the first worker
+  error (claim or finish), a stop event is set: peers exit instead of polling, threads are joined within a
+  bounded grace (10 s; they are daemon threads, so a call blocked in the database cannot hang the process) and the
+  report records `stop_reason` (`complete` | `worker_error` | `deadline`) and an `errors` list.
+- The tool never reaps or fails trials it did not finish itself: a trial whose completion faulted stays `running`,
+  so `none_pending` and `no_worker_errors` report false, `all_invariants_ok` is false and the exit code is 1
+  (errors are printed to stderr). Exit 2 means invalid configuration.
+- `--admin-url` accepts a URI (with query) or a keyword DSN; the created database name is substituted through
+  psycopg conninfo parsing and cleanup drops only that generated database.
+
 ## Reproduce
 
 ```
