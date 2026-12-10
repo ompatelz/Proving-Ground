@@ -2,6 +2,14 @@
 
 Learn in dependency order. Keep study blocks near 40 minutes: **5 minutes recall → 12 minutes learning → 3-minute break → 12 minutes practice → 5-minute teach-back/note**, with a few minutes of slack. Increase focused time gradually only after several comfortable sessions. Reading is not proof of understanding; explain or solve the small check before advancing.
 
+## Set up your machine first (ordered)
+
+This is separate from the concept map below. To run the project you need Git, uv, Docker Desktop (Linux containers)
+and, for the dashboard tests, Node. The beginner checklist with install commands and the ordered quickstart is in the
+[README](../README.md#prerequisites-beginner-checklist-do-these-once). No paid provider or API key is needed. Do the
+quickstart before the study sessions if you learn better by running things; read the matching row below when a step
+confuses you (queues and leases: stage 3; sandboxes: stage 4; scoring controls: stage 6; paired statistics: stage 8).
+
 ## Prerequisite map
 
 | Stage | Learn | Small proof you understand it | Needed for |

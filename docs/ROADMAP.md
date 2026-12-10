@@ -1,5 +1,10 @@
 # Proving Ground — Gated Roadmap
 
+> **Status 2026-12-10.** Phases 0-2, 4-7 are built and verified on synthetic data; phase 3 (real scorer and importer) is
+> built but has run only on a synthetic repo image; phase 8 is partial. The phase 3 exit gate on a **pinned public
+> subset** and the phase 4 real-provider budget check are **not met** (no dataset, terms review or paid key here).
+> Authoritative status: [RELEASE_AUDIT.md](RELEASE_AUDIT.md).
+
 Planning sequence based on the supplied portfolio brief. The eight-week estimate is illustrative and depends on available study/build time, hardware, benchmark access, and API spend. Each phase should leave a useful artifact; do not advance by calendar alone.
 
 | Phase | Deliverable | Exit gate |

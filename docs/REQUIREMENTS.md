@@ -1,6 +1,6 @@
 # Proving Ground — Requirements and Acceptance Criteria
 
-**Status:** proposed. These are observable targets, not a claim of implementation.
+**Status:** these are the observable targets. Implementation status per requirement (2026-12-10: 15 verified on synthetic data, 10 partial, none absent, no measured outcome) is in [RELEASE_AUDIT.md](RELEASE_AUDIT.md); this file is unchanged as a requirement list.
 
 ## 1. Product goal
 
