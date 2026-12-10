@@ -1,98 +1,67 @@
-# Implementation status — 6 December 2026
+# Project status
 
-## Codex continuation: interrupted run evidence
+**Current state as of 2026-12-09, `main` 24b34ca.** The platform machinery is implemented and verified
+on synthetic harness data. The project is **not complete**: imported-task execution (PR #18) is
+unmerged, real-agent and public-benchmark measurements do not exist, and the final gates have not
+passed. The requirement-by-requirement truth is [RELEASE_AUDIT.md](RELEASE_AUDIT.md); this file is the
+short narrative. Historical notes are at the end and are superseded by everything above them.
 
-Ownership returned from Claude to Codex by owner instruction. Claude stopped with no running
-commands; its work was retained on `feat/run-store` at `604fe05`. PRs #2, #3, and #4 remain
-stacked and unmerged; this slice is based on #4 and does not authorize their merges.
+## What exists on main (merged slices)
 
-The controls CLI now registers the full trial plan before scoring and prints the persisted
-run ID immediately. A scoring interruption leaves all unfinished trials visible as pending.
-Added `summary --store PATH --run-id ID` to inspect stored counts and trial states without
-executing work. Unknown runs and missing database files are rejected.
+| PR | Slice | Main modules | Main tests |
+|---|---|---|---|
+| #1-#4 | Scorer, task manifests, structured scoring, SQLite evidence store, `controls`/`summary` CLI | `scorer.py`, `_runner.py`, `manifests.py`, `store.py`, `cli.py` | `test_controls.py`, `test_manifests.py`, `test_store.py`, `test_interrupted_runs.py` |
+| #8 | Statistics, comparison policy, failure taxonomy (`pg-analysis/1`) | `analysis/` | `test_analysis_*.py`, `analysis/validation.py` |
+| #9 | Pinned SWE-bench/custom suite importers (`pg-importers/1`) | `importers/` | `test_importers*.py` |
+| #11 | PostgreSQL platform: API, leased workers, budget proxy, sandboxes | `api.py`, `leases.py`, `worker.py`, `sandbox.py`, `proxy.py`, `budget.py`, `registry.py`, `comparisons.py`, `views.py` | `test_api.py`, `test_queue.py`, `test_recovery.py`, `test_proxy.py`, `test_worker.py`, `test_e2e.py` |
+| #10 | Review dashboard and regression-gate action | `dashboard/`, `action/` | `dashboard/tests/*.test.mjs`, `test_dashboard_server.py`, `test_action.py`, `tests/live/` |
+| #13 | Management client CLI | `client_cli.py` | `test_client_cli.py`, `tests/live/test_client_cli_live.py` |
+| #14 | Bounded artifact lifecycle (quotas, prune, tombstones) | `artifact_lifecycle.py`, `artifact_api.py` | `test_artifact_lifecycle.py`, `test_artifact_api.py` |
+| #15 | Imported-suite binding, suite controls attestation, flakiness endpoint | `binding.py` | `test_binding.py`, `test_api.py` |
+| #16 | Optional Anvil adapter (local, mock mode only) | `adapters/anvil/` | `test_anvil_adapter.py` |
+| #17 | Append-only failure annotations with gated calibration | `annotations.py`, `annotations_api.py` | `test_annotations.py` |
+| #12 | First release audit (superseded by this update) | `docs/RELEASE_AUDIT.md` | none |
 
-Validation: 61 local tests passed, 5 opt-in Docker tests excluded in the default run; Ruff and
-strict mypy passed. Regression tests cover interruption after one result, immutable evidence
-during inspection, unknown runs and avoiding accidental creation of a summary database.
-This is inspection support, not automatic execution resume or a leased worker scheduler.
+## Verification on `main` 24b34ca (this machine, Windows, Docker Desktop)
 
-Implementation authorized by the owner's latest request; this supersedes the earlier learning-only next step. Source: supplied portfolio brief, with the Proving Ground section preserved in `resources/SOURCE_BRIEF.md`.
+* `uv run pytest -q` (default: no `PG_PLATFORM_TESTS` / `PG_DOCKER_TESTS`; the Anvil smoke runs automatically when a local `pg-anvil-adapter:local` image exists, so the result depends on this machine's Docker state): **701 passed, 108 skipped, 0 failed** (image sha256:c02c87c10dec, Docker Desktop 29.10.1, Windows).
+* `PG_PLATFORM_TESTS=1 PG_DOCKER_TESTS=1 uv run pytest -q` (own PostgreSQL container, real sandboxes): **791 passed, 18 skipped, 0 failed** in 7m51s. The 18 skips are the live-stack tests (`PG_LIVE_API` unset), Windows symlink-permission cases and one inapplicable fixture mutation.
+* History: on 92c7ff8 the default run once failed (`test_real_anvil_in_real_sandbox_gives_valid_unresolved_result`, `('launch_failed', 125, 0)`). Cause reproduced: fixed container names `pg-anvil-smoke-N` collided (`docker run` exit 125, name conflict) when another session shared the Docker engine. Fixed by test-only PR #22 (unique names, merged as 420ee8b); not masked by retries.
+* The Compose file parses (`docker compose --env-file .env.example config`); the stack was not started here to
+  avoid duplicating shared services. The documented demo was last run against a hand-started stack
+  (own PostgreSQL, API, worker) rather than Compose.
 
-Repository: `https://github.com/ompatelz/Proving-Ground`. PR #1 merged by owner instruction at
-`bfcdbc4` after all Windows/Linux quality and real Linux Docker controls passed.
-The next slice uses review branch `feat/versioned-task-manifests`.
+## Pending and not done
 
-## Manifest slice
+* **PR #18 (`ompatelz/pg-bound-exec`, open, under scorer review):** execute image-bound imported tasks with
+  isolated export, hidden-test scoring, enforced F2P/P2P case sets and verified controls. Reviewer-requested
+  scorer fixes (unbounded log output, disk use, exit-code handling, image identity) are **not merged**. Until
+  it merges, `POST /v1/runs` on a bound suite returns 501 and no public-benchmark task can run.
+* **Queue-benchmark worker (pending, independent of #18):** a queue-only synthetic 1000-trial load tool that
+  drives the registry, lease and complete paths, plus a clean Compose smoke. It does not execute bound or
+  public-benchmark tasks; the real bound benchmark (Gate D) stays absent.
+* PR #19 (reproducible export of stored comparison inputs, F21) merged as 24b34ca; its recompute path is documented in `docs/PLATFORM.md` ("Recompute a comparison") and tested in `tests/test_api.py`.
+* **Measured outcomes (none exist):** a real agent run under a capped budget; a pinned public subset passing
+  gold/empty controls; human-labelled failures and their agreement; a real pull-request gate comment.
+* Gaps in the platform itself: hostile-code resistance of the scorer, static tokens, no real provider call,
+  worker not containerized, MDE assumptions must be supplied by the caller.
 
-Added strict version-one JSON task import/export/validation, bounded reads, duplicate-key and
-unknown-field rejection, canonical file ordering, and complete task inputs in control reports.
-Output collision is checked before any scorer launches. Review hardening: pathologically nested JSON, lone surrogates and whitespace-padded IDs are now
-validation errors, and an aborted `controls` run releases its empty output reservation.
-Local validation: **32 passed, 3 skipped**;
-Ruff lint/format and strict mypy passed. Docker integration remains unavailable locally, but
-the previous slice's real controls passed in GitHub CI. No task scheduler or API is implemented.
+## Limitations that stay true
 
-The task identity format is otherwise unchanged; sorting paths makes reordered multi-file
-manifests equivalent. Custom manifests can be validated but cannot yet be executed by the CLI.
+* Cooperative-agent threat model: scored code can forge results (shares a process with the runner).
+* Budgets are a ledger with conservative accounting, not a billing guarantee; the real-provider path has only
+  run against a stub.
+* Everything measured so far is synthetic or simulation; the dashboard and action label it so.
+* `docs/PLATFORM.md` still lists artifact retention under "Known gaps" although #14 merged; it is owned by the
+  platform author and is flagged in the audit rather than edited here.
 
-## Structured scoring slice (branch `feat/structured-scoring`, stacked on PR 2)
+## Historical notes (superseded; kept short)
 
-The scorer now runs a harness-owned `_runner.py` (hash recorded in reports as
-`scorer_runner_hash`, report `schema_version` 2) that loads the task's unittest scorer and emits
-per-test outcomes (`passed`/`failed`/`error`/`skipped`) as one marker line. The host retains only
-bounded marker lines and discards other output. A task is resolved only if the container exit code
-is 0 and every case passed; skips, missing/duplicate/malformed results and oversize lines are
-unresolved agent-side outcomes, never infrastructure errors. Launch failures (125-127) and engine
-outages remain `infra_error`.
-
-Limitation: submitted code runs in the same process as the runner and can read the per-run marker
-nonce, so it can forge results. Per-test output is diagnostic evidence for cooperative or buggy
-submissions, not a hostile-code guarantee. Fail-to-pass / pass-to-pass task metadata is not modeled.
-
-Validation (local Windows, Docker Desktop, `python:3.12-slim`
-`sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`):
-46 passed, 5 skipped without Docker; 5 real container tests passed with `PG_DOCKER_TESTS=1`
-(gold/empty/bad, per-test outcomes, import-error submission, 5 MB noisy scorer output);
-Ruff and strict mypy pass. The CLI controls run succeeded end to end.
-
-## Run/attempt evidence store (branch `feat/run-store`, stacked on structured scoring)
-
-`store.py` adds a stdlib SQLite store: runs, trials (immutable task manifest + hash, agent version,
-seed, `max_attempts`) and append-only attempts (outcome, per-test cases, image, runner hash,
-timestamp). Rules are enforced both in code and by database triggers/constraints: attempts cannot
-be updated or deleted, trial definitions are immutable, trials are never deleted, and a trial
-becomes terminal exactly once. Agent-side outcomes (completed, scorer_timeout,
-invalid_submission) are final on the first attempt; `infra_error` attempts are retried up to
-`max_attempts` and then mark the trial `infra_failed`, which is reported separately and never
-counted as unresolved. `summary()` is recomputable from stored rows. `controls --store PATH`
-persists a run. Stored tasks are re-verified against their hash on load.
-
-Validation: 57 passed, 5 skipped without Docker; 5 real container tests passed locally; a real
-`controls --store` run stored 3 scored trials (1 resolved, 2 unresolved).
-
-Limitations: single-process SQLite only; no leases, heartbeats, reaper or concurrent workers yet
-(the transaction is `BEGIN IMMEDIATE`, but multi-worker behavior is untested). Attempt timestamps
-are caller-clock evidence, not tamper-proof; the database file itself is not signed.
-
-## Implemented
-
-- Installable Python package and CLI, locked development dependencies, Ruff, strict mypy and pytest configuration.
-- Immutable task and submission contracts, canonical task hashes and task/agent/seed trial identities.
-- Synthetic addition task with gold, empty and bad mock submissions; protected-path, traversal, duplicate and replacement-size validation.
-- Fresh Docker scorer: trusted scorer is mounted separately from patched workspace, network denied, non-root, read-only filesystem, capped CPU/memory/PIDs/time, no provider credentials. Submitted code is never executed on the host.
-- CLI JSON report with synthetic label, input hash, trial IDs and explicit infrastructure statuses; existing reports are preserved.
-- Cross-platform quality CI and Linux container-control CI prepared for a future repository.
-
-## Verification performed
-
-On Windows with isolated CPython 3.12.9: `uv run pytest -q` yielded **14 passed, 3 skipped**. `uv run ruff check .`, `uv run ruff format --check .`, and `uv run mypy src` passed. Three real Docker control cases are opt-in and were skipped because the Docker Linux engine pipe is absent.
-
-The first CLI attempt exposed Docker connection failure misclassification (exit 1). Added an explicit readiness check; engine unavailability must report infrastructure failure, never an agent-quality outcome. The earlier report is retained locally as failed development evidence.
-
-## Limitations and next work
-
-No real container success, public benchmark, paid provider, Anvil adapter, database, worker lease/recovery, API, statistics, dashboard or CI execution is claimed. The initial slice is partial Phase 1; Gate A is not passed until real gold/negative container controls succeed.
-
-Current adapter uses full-file replacement of allowlisted files, not general unified diff. Default Python image uses a mutable development tag. Untrusted process output is discarded except bounded marker lines. Cleanup is attempted after timeouts; an unavailable engine can prevent removal. Docker launch races after readiness remain a classification limitation to address with container inspect/structured exit metadata.
-
-Next: leased work queue (claim, heartbeat, reaper; kill-worker-mid-trial gate), then API; pin CI actions and the default image by digest. Runtime hardening must be validated before hostile workloads are accepted.
+* Dec 6: first slices were stacked PRs (#1-#4: Docker scorer with fresh containers, strict task manifests,
+  per-test structured scoring with a harness-owned runner, an append-only SQLite evidence store).
+  The structured-scoring slice documented that submitted code can read the runner's marker nonce and forge
+  results; that limitation still stands.
+* Dec 6: an owner-authorised Codex continuation added interrupted-run evidence (`summary`, persisted plan).
+  That SQLite store is single-process; multi-worker execution is the PostgreSQL platform's job.
+* Early status text said "no API, database, worker lease, statistics, dashboard or CI execution"; all of
+  those exist now (see table). Roadmap phases in `ROADMAP.md` predate the platform and are historical.
