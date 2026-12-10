@@ -50,20 +50,31 @@ The worker runs on the host (it needs the Docker engine); a containerized worker
 ### Several projects on one Docker engine
 Container, volume and default network names are prefixed by the Compose project, but the agents network is
 engine-global (`pg-agents` by default), so a second project would collide with the first. Give each project its
-own project name (`-p`), host ports, and `PG_AGENT_NETWORK`; each project gets its own `pgdata` volume. The worker
-must use the same `PG_AGENT_NETWORK` as the project it serves.
+own project name (`-p`), host ports, `PG_AGENT_NETWORK` and its own env file; each project gets its own `pgdata`
+volume. The worker must use the same `PG_AGENT_NETWORK` (and database credentials) as the project it serves.
+
+Shell: bash/zsh (on Windows use Git Bash; PowerShell needs equivalent commands). The env files hold secrets, so
+keep them outside the repository and never print them. Replace each `<...>` placeholder with a value you choose;
+the example uses `$EDITOR` so no secret appears on a command line or in the output.
+```bash
+ENVDIR="$HOME/.config/proving-ground"; mkdir -p "$ENVDIR"
+# 1) create both env files from the template (they then differ in name, ports and network)
+cp .env.example "$ENVDIR/alpha.env"
+sed -e 's/^PG_DB_PORT=.*/PG_DB_PORT=5433/' -e 's/^PG_API_PORT=.*/PG_API_PORT=8001/'     -e 's/^PG_AGENT_NETWORK=.*/PG_AGENT_NETWORK=pg-agents-beta/' .env.example > "$ENVDIR/beta.env"
+# 2) set your own POSTGRES_PASSWORD=<password>, PG_API_TOKEN=<write-token>, PG_READ_TOKEN=<read-token>
+#    in each file (the template's development defaults work for a throwaway local trial)
+"${EDITOR:-vi}" "$ENVDIR/alpha.env"; "${EDITOR:-vi}" "$ENVDIR/beta.env"
+# 3) start both projects (alpha: ports 5432/8000, network pg-agents; beta: 5433/8001, pg-agents-beta)
+docker compose -p alpha --env-file "$ENVDIR/alpha.env" up -d --build
+docker compose -p beta  --env-file "$ENVDIR/beta.env"  up -d --build
+# 4) run a worker for beta using the values configured in its env file (nothing is echoed)
+( set -a; . "$ENVDIR/beta.env"; set +a
+  export PG_DATABASE_URL="postgresql://pg:${POSTGRES_PASSWORD}@127.0.0.1:${PG_DB_PORT}/pg"          PG_AGENT_PROXY_URL=http://budget-proxy:8081
+  uv run proving-ground worker --slots 4 )          # PG_AGENT_NETWORK comes from beta.env
+# 5) remove only beta and its volume
+docker compose -p beta --env-file "$ENVDIR/beta.env" down -v
 ```
-# project "alpha": ports 5432/8000, network pg-agents (the defaults)
-docker compose -p alpha --env-file alpha.env up -d --build
-# project "beta": distinct ports and network
-printf 'PG_DB_PORT=5433
-PG_API_PORT=8001
-PG_AGENT_NETWORK=pg-agents-beta
-' | cat .env - > beta.env
-docker compose -p beta --env-file beta.env up -d --build
-PG_AGENT_NETWORK=pg-agents-beta PG_DATABASE_URL=postgresql://pg:pg-dev-password@127.0.0.1:5433/pg   uv run proving-ground worker --slots 4
-docker compose -p beta --env-file beta.env down -v        # removes only beta (and its volume)
-```
+Use the same `--env-file` and `-p` on every later `docker compose` command for a project.
 Leaving `PG_AGENT_NETWORK` unset keeps the previous behaviour (`pg-agents`).
 
 ## Reproduce the verification
