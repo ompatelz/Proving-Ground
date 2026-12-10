@@ -142,7 +142,7 @@ to the pinned digest and label, otherwise the trial is `scorer_error`, not an ag
    `PG_REPO`, `PG_CASES` set. Output is drained into a fixed 6 KB tail and the command's process
    group is killed on timeout. The command must write a JSON list of `{name, status}` to
    `$PG_CASES`; names must equal the plan's F2P/P2P identifiers (a log parser for a real harness
-   is the scorer's job).
+   is the scorer's job; `scorers/pg_pytest_score.py` is one for pytest, see `docs/ADAPTERS.md`).
 4. Verdict: resolved only if the scoring command exited 0 **and** `binding.evaluate_cases` finds
    every F2P and P2P case present and `passed`. A nonzero exit or signal kill, and missing,
    skipped, errored, duplicate or malformed reports, are never success.
@@ -226,7 +226,7 @@ object can be compared directly with the stored `analysis` object. The existing 
 field retains its trial detail format.
 
 ## Known gaps
-No SWE-bench result has been produced: execution is tested only on a locally built synthetic repo image, there is no log-parser scorer for real harness output, and the scorer shares a container with the code under test. Agents see at most 8 MB / 2000 text files of a repo, submit full-file replacements only and receive no diff of the original in trial detail. Static bearer
+No SWE-bench result has been produced: execution is tested only on a locally built synthetic repo image, the only log-free scorer adapter is `scorers/pg_pytest_score.py` for pytest (run on a synthetic repo only; no public repo or harness other than pytest), and the scorer shares a container with the code under test. Agents see at most 8 MB / 2000 text files of a repo, submit full-file replacements only and receive no diff of the original in trial detail. Static bearer
 tokens only; real-provider path never run against a real API; worker not containerized.
 
 Known limitation: `leases.claim` uses `FOR UPDATE SKIP LOCKED` on the run row, so simultaneous claimers

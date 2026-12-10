@@ -20,7 +20,7 @@ and [project status](docs/PROJECT_STATUS.md).
 |---|---|---|
 | Scorer + SQLite evidence store, controls CLI | implemented, verified (synthetic suite) | `scorer.py`, `store.py`, `cli.py`, `tests/test_controls.py` |
 | PostgreSQL platform: API, leases, host worker, sandbox, budget proxy | implemented, verified (synthetic) | `api.py`, `leases.py`, `worker.py`, `sandbox.py`, `proxy.py`, `docs/PLATFORM.md` |
-| Image-bound task execution: hidden-test scoring, F2P/P2P rule, gold/empty controls, bounded scorer limits | implemented; run live on a **locally built synthetic repo image** only; no real repo image or log-parser scorer | `bound_exec.py`, `agent_runtime/bound_runner.py`, `binding.py` |
+| Image-bound task execution: hidden-test scoring, F2P/P2P rule, gold/empty controls, bounded scorer limits | implemented; run live on a **locally built synthetic repo image** only; no real repo image; the pytest scorer adapter (`scorers/pg_pytest_score.py`, `examples/pytest-bound/`) is run on a synthetic repo only; no scorer for other test harnesses | `bound_exec.py`, `agent_runtime/bound_runner.py`, `binding.py` |
 | Paired statistics, MDE, failure taxonomy, gate | implemented, simulation-validated | `analysis/`, `docs/STATS.md` |
 | Suite importers (custom, SWE-bench file) | implemented; no real dataset acquired | `importers/`, `docs/IMPORTERS.md` |
 | Review dashboard | implemented; live check on synthetic data at a **real 390 px and 1280 px viewport** (CDP); a clipping defect found there was fixed in PR #31 (merged) | `dashboard/`, `dashboard/tools/viewport_check.mjs` |
@@ -31,7 +31,7 @@ and [project status](docs/PROJECT_STATUS.md).
 
 The current scorer shares a container with the code it evaluates and assumes cooperative workloads.
 Agents receive up to 2,000 text files or 8 MB and can submit full-file replacements or strict unified
-diffs. The local platform uses static bearer tokens and a host-run worker. [Submission contract](docs/ADAPTERS.md)
+diffs. The local platform uses static bearer tokens and a host-run worker. [Submission contract](docs/ADAPTERS.md) A pytest scorer adapter (`scorers/pg_pytest_score.py`, `examples/pytest-bound/`) is run on a synthetic repo only; other test harnesses need their own `PG_CASES` writer.
 
 ## Prerequisites
 
