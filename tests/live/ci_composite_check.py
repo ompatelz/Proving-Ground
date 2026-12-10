@@ -34,8 +34,12 @@ def check(env: dict[str, str], http: httpx.Client, evidence: dict) -> dict:
     )
     comp = http.get(f"/v1/comparisons/{v['comparison_id']}").json()
     assert comp["gate"]["verdict"] == "inconclusive" and comp["n_pairs"] == 8
-    summary = Path(env["SUMMARY"]).read_text("utf-8")
-    assert "Agent regression gate: Inconclusive" in summary and "8 paired trials" in summary
+    # The composite refuses to render synthetic fixture data as a result (no allow-synthetic input):
+    # it must fail after evaluating, write no summary, and mark the verdict synthetic.
+    assert v.get("synthetic") is True, "verdict must be flagged synthetic"
+    assert env["GATE_OUTCOME"] == "failure", env["GATE_OUTCOME"]
+    assert not Path(env["SUMMARY"]).exists(), "no summary may be rendered for synthetic data"
+    summary = ""
     out = {
         "note": "synthetic composite-action integration; not a benchmark or agent-quality result",
         "verdict": v["verdict"],
@@ -43,6 +47,7 @@ def check(env: dict[str, str], http: httpx.Client, evidence: dict) -> dict:
         "candidate_run_id": v["candidate_run_id"],
         "comparison_id": v["comparison_id"],
         "base_cache_key": env["OUT_KEY"],
+        "composite_step": "failed by design: refuses to render synthetic data",
     }
     text = json.dumps(out, indent=2)
     for secret in (env["PG_API_TOKEN"], env["PG_READ_TOKEN"]):
@@ -57,6 +62,7 @@ if __name__ == "__main__":
         "OUT_KEY",
         "OUT_VERDICT_FILE",
         "SUMMARY",
+        "GATE_OUTCOME",
         "PG_API_TOKEN",
         "PG_READ_TOKEN",
     )
