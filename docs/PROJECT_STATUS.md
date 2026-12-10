@@ -53,8 +53,7 @@ Evidence commit **5955ad4** (#18); #27 merged afterwards and only changes test/b
   render; hostile HTML did not execute and a fake secret was not shown. A **real 390x844 @2x and 1280x800 viewport**
   (Chrome DevTools Protocol device-metrics override; `--window-size` alone is not enough) was then checked on all
   7 routes: no horizontal overflow and nav clicks worked, but long unbroken provenance text was **clipped** in the
-  suite-provenance cards. Reproduced, fixed in the open dashboard PR #31 (`.facts` wrapping) and re-checked clean;
-  until #31 merges `main` still has the defect. Reusable check: `dashboard/tools/viewport_check.mjs` (hardened in #31 with deadlines and owned-Chrome cleanup; re-run live at 390 and 1280 px, clean).
+  suite-provenance cards. Reproduced, fixed in dashboard PR #31 (`.facts` wrapping, merged) and re-checked clean. Reusable check: `dashboard/tools/viewport_check.mjs` (hardened in #31, merged, with deadlines and owned-Chrome cleanup; re-run live at 390 and 1280 px, clean).
 * **Real GitHub runner** (#24-#26): two action invocations reuse the base and start fresh candidates; the composite
   refuses synthetic rendering by default and succeeds with `allow-synthetic-summary: true`.
 * Earlier Anvil full-run failure (92c7ff8, `launch_failed` exit 125) was a container-name conflict on a shared
@@ -73,8 +72,10 @@ Evidence commit **5955ad4** (#18); #27 merged afterwards and only changes test/b
 * **Investigation incident (by the investigating worker):** during that investigation one broad command,
   `Get-Process proving-ground | Stop-Process`, was issued, which violates the exact-PID rule. It exited 255 and the
   investigator's own processes were still alive afterwards, so it most likely stopped nothing, but its effect is
-  **uncertain**: it could in principle have matched other agents' `proving-ground` processes. The coordinator is asking
-  other workers about impacts around 16:10 IST; no result is recorded here. All later cleanup used exact PIDs.
+  **uncertain**: it could in principle have matched other agents' `proving-ground` processes. The coordinator asked the other workers about impacts around 16:10 IST: the core worker (an uninterrupted
+  812-pass test run) and the analysis worker (an uninterrupted 873-pass test run, no long-lived services) both
+  confirmed no impact on their task-owned processes. That is a report from two workers, not broader proof of no
+  impact, and the original API/worker exit cause remains unknown. All later cleanup used exact PIDs.
 
 ## Remaining requirements
 
@@ -89,7 +90,7 @@ flake detection), F19 (no human labels).
   a gate comment on a real pull request.
 * **Unavailable external dependencies:** paid provider key and budget, the public dataset and images, human labellers,
   Anvil with a model.
-* PR #28 (top-level `--help` lists platform subcommands) is reviewed but not merged.
+* PR #28 (top-level `--help` lists platform subcommands) is merged (#28).
 
 ## Limitations that stay true
 
