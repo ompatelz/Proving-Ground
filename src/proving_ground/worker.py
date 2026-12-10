@@ -262,6 +262,7 @@ class Worker:
         started: float,
         ledger: dict[str, int] | None,
         role: str,
+        agent_limits: dict[str, Any] | None = None,
     ) -> None:
         cases = [{"name": c.name, "status": c.status} for c in score.cases]
         artifacts["score"] = json.dumps(
@@ -273,7 +274,8 @@ class Worker:
             "bound_scorer": plan["scorer"],
             "submission_role": role,
             "effective_image": plan["image"],
-            "effective_limits": _safe_limits(plan),
+            "scorer_effective_limits": _safe_limits(plan),
+            "agent_effective_limits": agent_limits,  # None for trusted controls (no agent)
         }
         if score.outcome == "infra_error":
             return self._infra(claim, score.detail)
@@ -345,6 +347,17 @@ class Worker:
         stop, state = threading.Event(), {"hb": "ok"}
         self._heartbeat(claim, done, stop, state)
         labels = {"pg.managed": "1", "pg.deployment": self.deployment}
+        why_not = bound_exec.image_volume_error(agent["image"])
+        agent_limits, agent_timeout = spec["limits"], claim["timeout_s"]
+        if not why_not and plan is not None:
+            try:
+                agent_limits, agent_timeout = bound_exec.agent_limits(
+                    spec["limits"], plan, claim["timeout_s"]
+                )
+            except ValueError as exc:
+                why_not = str(exc)
+        if why_not:
+            return self._finish(claim, "scorer_error", None, why_not, [], {}, started)
         runnable = ""
         if plan is None:
             bundle = json.dumps(
@@ -408,8 +421,8 @@ class Worker:
             },
             marker=marker,
             network=self.agent_network if self.proxy_url else None,
-            limits=spec["limits"],
-            timeout_s=claim["timeout_s"],
+            limits=agent_limits,
+            timeout_s=agent_timeout,
             stop=stop,
         )
         with self.pool.connection() as conn:
@@ -464,7 +477,9 @@ class Worker:
             bound_score = self._score_bound(claim, plan, runnable, reps, False, stop)
             if state["hb"] != "ok":
                 return self._after_stop_with(claim, state, artifacts, started, ledger)
-            return self._finish_bound(claim, plan, bound_score, artifacts, started, ledger, "agent")
+            return self._finish_bound(
+                claim, plan, bound_score, artifacts, started, ledger, "agent", agent_limits
+            )
         assert task is not None
         # Fresh trusted container; the agent sandbox is already gone (--rm) and shared nothing.
         scorer = DockerScorer(self.scorer_image, int(spec["budgets"]["score_timeout_s"]))

@@ -72,7 +72,8 @@ def evaluate_cases(fail_to_pass: Any, pass_to_pass: Any, cases: Any) -> dict[str
     }
 
 
-MIN_LIMITS = {"memory_mb": 64, "cpu_count": 0.1, "pids": 8, "timeout_s": 1}
+# 128 MB: /tmp (32) + the /work scratch tmpfs (memory/2 - 32) are RAM and must leave headroom
+MIN_LIMITS = {"memory_mb": 128, "cpu_count": 0.1, "pids": 8, "timeout_s": 1}
 MAX_LIMITS = {"memory_mb": 4096, "cpu_count": 4.0, "pids": 1024}
 
 

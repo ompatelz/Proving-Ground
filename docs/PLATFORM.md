@@ -102,8 +102,9 @@ to the pinned digest and label, otherwise the trial is `scorer_error`, not an ag
    unsafe, under `.git`, symlinks or outside the repo make the trial `agent_error`.
 3. Score: a *fresh* container from the same image: no network, no host mounts, all caps dropped,
    non-root (uid 65534), **read-only root filesystem**, memory/CPU/PID caps from the plan. The only
-   writable places are a 32 MB `/tmp` and a `/work` tmpfs sized `max(16, memory_mb/2)` MB (below the
-   memory cap, so runaway writes hit ENOSPC, not an OOM kill). The runner copies the repo into
+   writable places are a 32 MB `/tmp` and a `/work` tmpfs of `memory_mb/2 - 32` MB, so all scratch
+   stays within half the memory cap (RAM-backed) and runaway writes hit ENOSPC while the runtime
+   keeps the other half. The runner copies the repo into
    `/work/repo` (a repo that does not fit is a `scorer_error`), applies the replacements, restores
    the files the hidden tests touch, writes the hidden `test_files`/applies `test_patch`, runs the
    setup steps (workspace-local only: the root is read-only) and the trusted command with
@@ -114,9 +115,15 @@ to the pinned digest and label, otherwise the trial is `scorer_error`, not an ag
 4. Verdict: resolved only if the scoring command exited 0 **and** `binding.evaluate_cases` finds
    every F2P and P2P case present and `passed`. A nonzero exit or signal kill, and missing,
    skipped, errored, duplicate or malformed reports, are never success.
+Images (task and agent) that declare a Docker `VOLUME` are rejected (`scorer_error`): anonymous
+volumes are writable, uncapped and bypass `--read-only`. Agent containers run with
+`min(run limits, task limits)` for memory/CPU/PIDs/time, and each result's provenance records
+`agent_effective_limits` and `scorer_effective_limits`. Containers are removed with
+`docker rm -fv <exact name>` (their anonymous volumes included); nothing here ever runs a
+prune or engine-wide cleanup. Export size is bounded on JSON-encoded UTF-8 bytes (10 MB).
 Scoring always runs in the task image. A binding may omit `scorer.image` or set it equal to the task
 image (bind otherwise returns 422); the plan records the effective image. Task limits below the
-supported minimum (memory 64 MB, 8 PIDs, 0.1 CPU, 1 s) are rejected at bind time and again at
+supported minimum (memory 128 MB, 8 PIDs, 0.1 CPU, 1 s) are rejected at bind time and again at
 execution (`scorer_error`); limits above the server ceilings (4096 MB, 4 CPUs, 1024 PIDs) are
 lowered and the effective limits are stored in each result's provenance. Hostile repository code
 shares the container with the scoring command and could forge the case report: the threat model is

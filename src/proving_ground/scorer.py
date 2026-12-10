@@ -190,7 +190,7 @@ class DockerScorer:
                 # A timed-out Docker client does not necessarily stop its container.
                 try:
                     subprocess.run(
-                        ["docker", "rm", "-f", name],
+                        ["docker", "rm", "-fv", name],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         timeout=10,

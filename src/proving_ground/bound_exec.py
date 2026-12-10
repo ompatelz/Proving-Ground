@@ -32,6 +32,49 @@ REPO_ROOT = "/repo"
 EXPORT_LINE = 12_000_000
 
 
+# `index` tolerates the absent key (images without VOLUMEs); plain .Config.Volumes would error.
+VOLUMES_FMT = '{{with index .Config "Volumes"}}{{json .}}{{else}}null{{end}}'
+LABEL_FMT = '{{index .Config.Labels "pg.base_commit"}}'
+
+
+def volume_error(image: str, volumes: dict[str, Any]) -> str:
+    return (
+        f"image {image} declares VOLUME {sorted(volumes)}: anonymous volumes bypass the read-only "
+        "root and the size caps, so such images are unsupported"
+    )
+
+
+def image_volume_error(image: str) -> str:
+    """'' if the local image declares no VOLUMEs (or cannot be inspected: run will then fail)."""
+    try:
+        out = subprocess.run(
+            ["docker", "image", "inspect", "--format", VOLUMES_FMT, image],
+            capture_output=True, text=True, timeout=20, check=False,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if out.returncode != 0:
+        return ""
+    volumes = json.loads(out.stdout.strip() or "null")
+    return volume_error(image, volumes) if volumes else ""
+
+
+def agent_limits(
+    spec_limits: dict[str, Any], plan: dict[str, Any], timeout_s: float
+) -> tuple[dict[str, Any], float]:
+    """Agent caps are min(run, task plan): a task can only tighten what the run allows."""
+    check_limits(plan["limits"])
+    lim = plan["limits"]
+    return (
+        {
+            "memory_mb": min(spec_limits["memory_mb"], lim["memory_mb"]),
+            "cpus": min(spec_limits["cpus"], lim["cpu_count"]),
+            "pids": min(spec_limits["pids"], lim["pids"]),
+        },
+        min(timeout_s, lim["timeout_s"]),
+    )
+
+
 def resolve_image(ref: str, base_commit: str) -> tuple[str | None, str]:
     """(runnable reference, '') when the local image matches the pinned digest and base commit."""
     digest = ref.split("@", 1)[1]
@@ -43,7 +86,7 @@ def resolve_image(ref: str, base_commit: str) -> tuple[str | None, str]:
                     "image",
                     "inspect",
                     "--format",
-                    '{{.Id}}|{{index .Config.Labels "pg.base_commit"}}|{{json .RepoDigests}}',
+                    "{{.Id}}|" + LABEL_FMT + "|" + VOLUMES_FMT,
                     candidate,
                 ],
                 capture_output=True,
@@ -55,11 +98,13 @@ def resolve_image(ref: str, base_commit: str) -> tuple[str | None, str]:
             return None, "docker image inspect failed"
         if out.returncode != 0:
             continue
-        image_id, label, _ = out.stdout.strip().split("|", 2)
+        image_id, label, volumes = out.stdout.strip().split("|", 2)
         if candidate == digest and image_id != digest:
             continue  # an image ID reference must be exactly the pinned digest
         if label != base_commit:
             return None, f"image label pg.base_commit={label!r} != plan base_commit"
+        if json.loads(volumes):
+            return None, volume_error(candidate, json.loads(volumes))
         return candidate, ""
     return None, f"image {ref} is not present locally at the pinned digest"
 
@@ -149,9 +194,9 @@ def effective_limits(plan: dict[str, Any]) -> dict[str, Any]:
         "memory_mb": memory,
         "cpus": min(float(lim["cpu_count"]), MAX_LIMITS["cpu_count"]),
         "pids": min(int(lim["pids"]), MAX_LIMITS["pids"]),
-        # writable scratch is a tmpfs counted against memory; keep it below the memory cap so a
-        # runaway writer gets ENOSPC rather than an OOM kill
-        "workspace_mb": max(16, memory // 2),
+        # all writable scratch (32 MB /tmp + this tmpfs) stays at or below half the memory cap, so
+        # a runaway writer gets ENOSPC while the runtime keeps at least half the memory
+        "workspace_mb": memory // 2 - 32,  # /tmp is a separate 32 MB tmpfs; both count as RAM
     }
 
 

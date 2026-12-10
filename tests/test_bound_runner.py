@@ -86,3 +86,14 @@ def test_export_is_bounded_and_text_only(runner, tmp_path):
     (tmp_path / "bin.dat").write_bytes(b"\xff\xfe\x00")
     out = runner.export(root)
     assert sorted(out["files"]) == ["a.py", "pkg/b.py"] and out["skipped"] == 1
+
+
+def test_export_bounds_encoded_bytes_not_characters(runner, tmp_path):
+    import json
+
+    # escapes and multi-byte characters expand when JSON-encoded; the cap applies to the output
+    big = 'é\x01\n"' * 40_000
+    root = _repo(tmp_path, {f"f{i:02d}.txt": big for i in range(30)})
+    out = runner.export(root)
+    encoded = len(json.dumps(out, ensure_ascii=False).encode("utf-8"))
+    assert encoded <= runner.MAX_ENCODED + 1000 and out["skipped"] > 0 and out["files"]

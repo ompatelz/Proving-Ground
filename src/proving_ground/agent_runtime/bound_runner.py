@@ -26,7 +26,9 @@ import threading
 import time
 
 MARKER = os.environ["PG_AGENT_MARKER"]
-MAX_FILES, MAX_TOTAL, MAX_FILE = 2000, 8_000_000, 256_000
+MAX_FILES, MAX_FILE = 2000, 256_000
+# Bound what is actually emitted: JSON-encoded UTF-8 bytes (escapes expand), below the host line cap.
+MAX_ENCODED = 10_000_000
 MAX_CASES, LOG_TAIL = 20_000, 6_000
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".tox", ".venv", "venv"}
 
@@ -40,7 +42,9 @@ class Broken(Exception):
 
 
 def emit(payload):
-    print(MARKER + json.dumps(payload, separators=(",", ":")), flush=True)
+    line = MARKER + json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+    sys.stdout.buffer.write(line.encode("utf-8"))  # never depend on the locale's encoding
+    sys.stdout.buffer.flush()
 
 
 def safe_path(root, rel):
@@ -89,11 +93,12 @@ def export(root):
             except (OSError, UnicodeDecodeError):
                 skipped += 1  # binary or unreadable
                 continue
-            if len(files) >= MAX_FILES or total + len(text) > MAX_TOTAL:
+            cost = len(json.dumps([rel, text], ensure_ascii=False).encode("utf-8")) + 2
+            if len(files) >= MAX_FILES or total + cost > MAX_ENCODED:
                 skipped += 1
                 continue
             files[rel] = text
-            total += len(text)
+            total += cost
     return {"files": files, "skipped": skipped, "bytes": total}
 
 

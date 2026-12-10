@@ -139,7 +139,7 @@ def docker_ready() -> bool:
 def remove_container(name: str) -> None:
     try:
         subprocess.run(
-            ["docker", "rm", "-f", name],
+            ["docker", "rm", "-fv", name],  # exactly this container and its anonymous volumes
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=20,
