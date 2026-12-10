@@ -215,7 +215,7 @@ def isolated_database(admin_url: str | None) -> Iterator[tuple[str, dict[str, An
             },
         )
     finally:
-        _docker("rm", "-f", container)
+        _docker("rm", "-fv", container)  # -v: also its anonymous data volume
 
 
 def _ram_bytes() -> int | None:
