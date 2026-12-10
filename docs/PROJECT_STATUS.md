@@ -50,15 +50,25 @@ Evidence commit **5955ad4** (#18); #27 merged afterwards and only changes test/b
   gold 2/2 resolved, empty 0/2 resolved, `controls_verified: true`; a fixture agent resolved 2/2 and a tamper agent
   0/2. These are fixtures proving the pipeline, not agent capability.
 * **Dashboard on live API data, desktop browser:** runs, run, trial, comparison, not-found, empty and error states
-  render; hostile HTML did not execute and a fake secret was not shown. **390 px mobile was not verified**
-  (the browser tool could not set the viewport).
+  render; hostile HTML did not execute and a fake secret was not shown. A **real 390x844 @2x and 1280x800 viewport**
+  (Chrome DevTools Protocol device-metrics override; `--window-size` alone is not enough) was then checked on all
+  7 routes: no horizontal overflow and nav clicks worked, but long unbroken provenance text was **clipped** in the
+  suite-provenance cards. Reproduced, fixed in the open dashboard PR #31 (`.facts` wrapping) and re-checked clean;
+  until #31 merges `main` still has the defect. Reusable check: `dashboard/tools/viewport_check.mjs`.
 * **Real GitHub runner** (#24-#26): two action invocations reuse the base and start fresh candidates; the composite
   refuses synthetic rendering by default and succeeds with `allow-synthetic-summary: true`.
 * Earlier Anvil full-run failure (92c7ff8, `launch_failed` exit 125) was a container-name conflict on a shared
   Docker engine; fixed by #22, not by retries.
 * One clean-checkout install and Compose demo was observed by the platform author on 5955ad4 (sync 6 s, build 3 s,
   Compose healthy in 74 s, demo 56 s); not repeated here and not a performance guarantee.
-* Incident: the hand-started API and worker exited silently once during the browser session; restarted, cause unknown.
+* **Silent API/worker exit (investigated, no product defect found):** once, hand-started API and worker processes
+  vanished with no traceback and no shutdown message. Controlled tests on 2026-12-10: processes started with
+  `Start-Process` or a bash `( cmd & )` under a logging wrapper survived many tool calls and a tool call that was
+  moved to the background after its 2-minute limit; a hard `Stop-Process` produced exactly the earlier signature
+  (wrapper logs exit code 4294967295, no traceback, no `Shutting down`), and a restart on the same database kept all
+  4 runs. So the earlier exit matches an **external hard termination** (another process or tool cleanup), not a product
+  crash; the actual killer was not identified and cannot be, because nothing logs it. Limitation: run services under
+  a supervisor (`docker compose`, a service manager) for anything long-lived; the worker already exits cleanly on SIGINT/SIGTERM.
 
 ## Remaining requirements
 
@@ -68,7 +78,7 @@ F13 (no trace-reasoning test, no per-artifact policy), F17 (MDE assumptions supp
 flake detection), F19 (no human labels).
 
 * **Implementable now:** F13 test, F5 policy input, F6 diffs, F9 separate runner, a real-harness log parser, MDE default
-  set, a true 390 px check, token rotation notes.
+  set, token rotation notes.
 * **Needs an owner decision or a human:** dataset terms review, the first capped real-provider spend, human labelling,
   a gate comment on a real pull request.
 * **Unavailable external dependencies:** paid provider key and budget, the public dataset and images, human labellers,
