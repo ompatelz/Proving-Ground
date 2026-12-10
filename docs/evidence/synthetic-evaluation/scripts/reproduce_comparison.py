@@ -8,41 +8,11 @@ Exit 0 only if every check passes.
 
 import argparse
 import json
-import sys
 from collections import defaultdict
+from copy import deepcopy
 from pathlib import Path
 
 from proving_ground import analysis
-
-ap = argparse.ArgumentParser()
-ap.add_argument("--raw", type=Path, required=True)
-a = ap.parse_args()
-
-
-def load(name: str) -> dict:
-    return json.loads((a.raw / name).read_text(encoding="utf-8"))
-
-
-stored, base, cand = (
-    load("comparison.stored.json"),
-    load("results.base.json"),
-    load("results.candidate.json"),
-)
-a_ = stored["analysis"]
-bootstrap = a_["bootstrap"]
-checks: dict[str, bool] = {}
-
-# A: library recomputation at the stored parameters
-params = {
-    "confidence": stored["estimate"]["level"],
-    "bootstrap_resamples": bootstrap["resamples"],
-    "bootstrap_seed": bootstrap["seed"],
-}
-re = analysis.compare(base["analysis_rows"], cand["analysis_rows"], **params)
-checks["library_recompute_equals_stored_analysis"] = json.dumps(re, sort_keys=True) == json.dumps(
-    a_, sort_keys=True
-)
-checks["matched_set_hash_equal"] = re["matched_set_hash"] == stored["matched_set_hash"]
 
 
 # B: independent stdlib computation (agent-side trials only; no infra exclusions in this run)
@@ -54,48 +24,92 @@ def by_key(rows):
     }
 
 
-b, c = by_key(base["analysis_rows"]), by_key(cand["analysis_rows"])
-keys = sorted(set(b) & set(c))
-tab = {"both": 0, "only_base": 0, "only_candidate": 0, "neither": 0}
-for k in keys:
-    tab[
-        "both"
-        if b[k] and c[k]
-        else "only_base"
-        if b[k]
-        else "only_candidate"
-        if c[k]
-        else "neither"
-    ] += 1
-checks["paired_table_equal"] = tab == {
-    "both": stored["table"]["both"],
-    "only_base": stored["table"]["only_base"],
-    "only_candidate": stored["table"]["only_candidate"],
-    "neither": stored["table"]["neither"],
-}
-checks["n_pairs_equal"] = len(keys) == stored["n_pairs"]
-per_task = defaultdict(lambda: [0, 0, 0])  # n, base wins, cand wins
-for t, s in keys:
-    per_task[t][0] += 1
-    per_task[t][1] += b[(t, s)]
-    per_task[t][2] += c[(t, s)]
-diff = sum(v[2] / v[0] - v[1] / v[0] for v in per_task.values()) / len(per_task)
-checks["task_mean_difference_equal"] = abs(diff - stored["estimate"]["diff"]) < 1e-12
-flips = {t for t, v in per_task.items() if v[1] != v[2]}
-checks["flipped_task_count_equal"] = len(flips) == len(stored["flips"])
-print(
-    json.dumps(
-        {
-            "checks": checks,
-            "recomputed": {
-                "table": tab,
-                "n_pairs": len(keys),
-                "diff": diff,
-                "tasks": len(per_task),
-            },
-            "stored_diff": stored["estimate"]["diff"],
-        },
-        indent=2,
+def reproduce(stored: dict, base_rows: list[dict], candidate_rows: list[dict]) -> dict:
+    recorded = stored["analysis"]
+    bootstrap = recorded["bootstrap"]
+    recomputed = analysis.compare(
+        base_rows,
+        candidate_rows,
+        confidence=stored["estimate"]["level"],
+        bootstrap_resamples=bootstrap["resamples"],
+        bootstrap_seed=bootstrap["seed"],
     )
-)
-sys.exit(0 if all(checks.values()) else 1)
+    base, candidate = by_key(base_rows), by_key(candidate_rows)
+    keys = sorted(base.keys() & candidate.keys())
+    table = {"both": 0, "only_base": 0, "only_candidate": 0, "neither": 0}
+    cell = {
+        (True, True): "both",
+        (True, False): "only_base",
+        (False, True): "only_candidate",
+        (False, False): "neither",
+    }
+    per_task = defaultdict(lambda: [0, 0, 0])  # pairs, base wins, candidate wins
+    for task, seed in keys:
+        key = task, seed
+        table[cell[base[key], candidate[key]]] += 1
+        per_task[task][0] += 1
+        per_task[task][1] += base[key]
+        per_task[task][2] += candidate[key]
+    diff = sum((c - b) / n for n, b, c in per_task.values()) / len(per_task)
+    flips = sum(b != c for _, b, c in per_task.values())
+    return {
+        "checks": {
+            "library_recompute_equals_stored_analysis": (
+                json.dumps(recomputed, sort_keys=True) == json.dumps(recorded, sort_keys=True)
+            ),
+            "matched_set_hash_equal": recomputed["matched_set_hash"] == stored["matched_set_hash"],
+            "paired_table_equal": table == stored["table"],
+            "n_pairs_equal": len(keys) == stored["n_pairs"],
+            "task_mean_difference_equal": abs(diff - stored["estimate"]["diff"]) < 1e-12,
+            "flipped_task_count_equal": flips == len(stored["flips"]),
+        },
+        "recomputed": {"table": table, "n_pairs": len(keys), "diff": diff, "tasks": len(per_task)},
+        "stored_diff": stored["estimate"]["diff"],
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--raw", type=Path, required=True)
+    parser.add_argument(
+        "--negative-control",
+        action="store_true",
+        help="Check that an in-memory change to one paired outcome is detected",
+    )
+    args = parser.parse_args()
+
+    def load(name: str) -> dict:
+        return json.loads((args.raw / name).read_text(encoding="utf-8"))
+
+    stored = load("comparison.stored.json")
+    base = load("results.base.json")["analysis_rows"]
+    candidate = load("results.candidate.json")["analysis_rows"]
+    result = reproduce(stored, base, candidate)
+    passed = all(result["checks"].values())
+    if args.negative_control and passed:
+        modified = deepcopy(candidate)
+        paired = by_key(base)
+        row = next(
+            row
+            for row in modified
+            if row["status"] == "completed" and (row["task_hash"], row["seed"]) in paired
+        )
+        row["resolved"] = not row["resolved"]
+        checks = reproduce(stored, base, modified)["checks"]
+        detected = (
+            not checks["library_recompute_equals_stored_analysis"]
+            and not checks["paired_table_equal"]
+        )
+        result["negative_control"] = {
+            "detected": detected,
+            "task_hash": row["task_hash"],
+            "seed": row["seed"],
+            "failed_checks": [name for name, ok in checks.items() if not ok],
+        }
+        passed = detected
+    print(json.dumps(result, indent=2))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -29,8 +29,9 @@ The confidence interval includes zero and extends beyond [-1, 1]. Proving Ground
 `scripts/reproduce_comparison.py` needs only `raw/` (no API, no DB). Check A re-runs
 `proving_ground.analysis.compare` on the exported `analysis_rows` with the stored parameters and requires byte-equal
 JSON to the stored analysis, plus equal matched-set hash. Check B recomputes the paired table, pair count, task-mean
-difference and flip count with the stdlib only. Result: 6/6 checks pass. Negative control: flipping one exported
-`resolved` value makes 3 checks fail (exit 1).
+difference and flip count with the stdlib only. The recorded exports pass all six checks.
+Add `--negative-control` to flip one paired outcome in memory and require both the library and
+independent paired-table checks to detect the change. This leaves the original exports intact.
 
 ## Reproduce
 
@@ -60,7 +61,7 @@ In the first terminal, supply the write token you set and run the demo.
 ```powershell
 $env:PG_API_TOKEN = '<PG_API_TOKEN>'
 uv run --locked python "$evidence/scripts/run_evaluation.py" --api http://127.0.0.1:28000 --out "$evidence/reproduced"
-uv run --locked python "$evidence/scripts/reproduce_comparison.py" --raw "$evidence/reproduced"
+uv run --locked python "$evidence/scripts/reproduce_comparison.py" --raw "$evidence/reproduced" --negative-control
 # Stop the worker you started with Ctrl+C in its own terminal.
 docker compose -p pgevid --env-file "$evidence/evid.env" down -v
 ```
@@ -71,7 +72,7 @@ IDs, timestamps, and trial hashes differ between runs. The table, difference, an
 2. (15-35s) Run `run_evaluation.py`: two runs (naive vs gold) over 4 tasks x 3 seeds execute in sandboxed containers.
 3. (35-55s) Open `raw/comparison.stored.json`: 2x2 table, +0.50 difference, two flipped tasks, wide CI.
 4. (55-70s) Point at `design_support.supported=false` and MDE `unavailable`: the tool refuses to oversell.
-5. (70-90s) Run `reproduce_comparison.py`: 6/6 pass; edit one `resolved` and rerun to show it fail.
+5. (70-90s) Run `reproduce_comparison.py --raw raw --negative-control` to verify the exports and show that a changed outcome fails the checks.
 
 ## Limits
 - Synthetic, 4 tasks, mock/naive agents: no real-agent, benchmark or provider evidence; no human labels; no gate run;
