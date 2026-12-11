@@ -267,20 +267,33 @@ def mde_for_comparison(
     """
     d, base = comparison["design"], comparison["base"]
     p_base = base["pass_rate"]
+    n_tasks = d["n_tasks"]
+    if type(n_tasks) is not int or n_tasks < 1:
+        return {"status": "unavailable", "reason": "no_comparable_tasks"}
+    if isinstance(p_base, bool) or not isinstance(p_base, int | float) or not math.isfinite(p_base):
+        return {"status": "unavailable", "reason": "baseline_pass_rate_undefined"}
+    if not 0 < p_base < 1:  # no variation to design a sensitivity analysis around
+        return {"status": "unavailable", "reason": "baseline_pass_rate_on_boundary"}
     if d["single_seed_per_task"]:
         if discordance is None:
             return {"status": "unavailable", "reason": "assumption_required: discordance"}
-        r = mde(d["n_tasks"], p_base, discordance, **kwargs)
+        try:
+            r = mde(n_tasks, p_base, discordance, **kwargs)
+        except ValueError as exc:
+            return {"status": "unavailable", "reason": f"assumptions_infeasible: {exc}"}
         return {"status": "available", "design": "single_seed_exact_mcnemar", "result": r}
     if task_concentration is None or effect_sd is None:
         return {"status": "unavailable",
                 "reason": "assumption_required: task_concentration and effect_sd"}  # fmt: skip
-    if not 0 < p_base < 1:
-        return {"status": "unavailable", "reason": "baseline_pass_rate_on_boundary"}
-    r = mde_repeated_seed(
-        d["n_tasks"], d["seeds_per_task"][0], p_base,
-        task_concentration=task_concentration, effect_sd=effect_sd, **kwargs,
-    )  # fmt: skip
+    if not d["seeds_per_task"] or min(d["seeds_per_task"]) < 1:
+        return {"status": "unavailable", "reason": "no_seeds_per_task"}
+    try:
+        r = mde_repeated_seed(
+            n_tasks, d["seeds_per_task"][0], p_base,
+            task_concentration=task_concentration, effect_sd=effect_sd, **kwargs,
+        )  # fmt: skip
+    except ValueError as exc:
+        return {"status": "unavailable", "reason": f"assumptions_infeasible: {exc}"}
     note = d["seeds_per_task"][0] != d["seeds_per_task"][1]
     return {"status": "available", "design": "repeated_seed_cluster_simulation", "result": r,
             "unbalanced_seeds_approximated_with_min": note}  # fmt: skip
