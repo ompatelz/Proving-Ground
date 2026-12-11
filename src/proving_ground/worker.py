@@ -97,7 +97,6 @@ class Worker:
         self.agent_network = agent_network or os.environ.get("PG_AGENT_NETWORK")
         self.proxy_url = proxy_url or os.environ.get("PG_AGENT_PROXY_URL")
         self.scorer_image, self.scorer_timeout = scorer_image, scorer_timeout
-        self._image_ids: dict[str, tuple[str, float]] = {}
         self.shutdown = threading.Event()
         self._commit = code_commit()
         self._last_sweep = 0.0
@@ -272,22 +271,18 @@ class Worker:
             )
         return obs
 
-    def _image_id(self, image: str, fresh: bool = False) -> str:
-        """Local image ID the scorer tag resolves to right now ('' if unknown): recorded so a moved
-        tag changes the effective scorer environment. Cached briefly to avoid one inspect per trial."""
-        cached = self._image_ids.get(image)
-        if not fresh and cached is not None and time.monotonic() - cached[1] < 30:
-            return cached[0]
+    @staticmethod
+    def _resolve_image_id(image: str) -> str:
+        """Immutable local image ID the scorer tag resolves to right now ('' if it does not).
+        Never cached: it is used to PIN the image before scoring, not to describe it afterwards."""
         try:
             found = subprocess.run(
                 ["docker", "image", "inspect", "--format", "{{.Id}}", image],
                 capture_output=True, text=True, check=False, timeout=30,
             )  # fmt: skip
-            image_id = found.stdout.strip() if found.returncode == 0 else ""
+            return found.stdout.strip() if found.returncode == 0 else ""
         except (OSError, subprocess.SubprocessError):
-            image_id = ""
-        self._image_ids[image] = (image_id, time.monotonic())
-        return image_id
+            return ""
 
     def _control_attempt(
         self,
@@ -706,7 +701,13 @@ class Worker:
     ) -> None:
         spec = claim["spec"]
         # Fresh trusted container; the agent sandbox is already gone (--rm) and shared nothing.
-        scorer = DockerScorer(self.scorer_image, int(spec["budgets"]["score_timeout_s"]))
+        # Pin the scorer image by immutable ID BEFORE the first score and use that ID for the first
+        # score and every rerun: a tag that moves mid-trial can neither change what runs nor be
+        # misreported afterwards. The configured tag is kept separately in provenance.
+        pinned = self._resolve_image_id(self.scorer_image)
+        if not pinned:
+            return self._infra(claim, f"scorer image {self.scorer_image} is not present locally")
+        scorer = DockerScorer(pinned, int(spec["budgets"]["score_timeout_s"]))
         score = scorer.score(task, Submission(tuple((p, c) for p, c in reps)))
         submission = Submission(tuple((p, c) for p, c in reps))
         reruns = self._rescore(
@@ -715,9 +716,7 @@ class Worker:
             lambda: scorer.score(task, submission),
             state,
             secrets,
-            lambda: (
-                f"{self.scorer_image}|{self._image_id(self.scorer_image, fresh=True)}|{RUNNER_HASH}"
-            ),
+            lambda: f"{self.scorer_image}|{pinned}|{RUNNER_HASH}",
         )
         score = dataclasses.replace(score, detail=sandbox.redact(score.detail, secrets))
         if state["hb"] == "fenced":
@@ -759,6 +758,7 @@ class Worker:
             score=score.outcome,
             evidence=evidence,
             reruns=reruns,
+            scorer_id=pinned,
         )
 
     def _finish(
@@ -775,6 +775,7 @@ class Worker:
         extra: dict[str, Any] | None = None,
         evidence: dict[str, Any] | None = None,
         reruns: list[dict[str, Any]] | None = None,
+        scorer_id: str = "",
     ) -> None:
         agent_id = claim["agent_id"]
         provenance = {
@@ -786,7 +787,7 @@ class Worker:
             "attempt_no": claim["attempt_no"],
             "worker_id": self.worker_id,
             "scorer_image": self.scorer_image,
-            "scorer_image_id": self._image_id(self.scorer_image),
+            "scorer_image_id": scorer_id,  # the ID that actually executed; '' if nothing was scored
             "declared_scorer_version": claim["spec"]["scorer_version"],
             "scorer_runner_hash": RUNNER_HASH,
             "scorer_outcome": score,

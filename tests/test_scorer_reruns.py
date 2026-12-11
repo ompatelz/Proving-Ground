@@ -102,35 +102,64 @@ def test_intermittent_scorer_is_flagged_without_changing_the_first_result(api, p
             c.execute("UPDATE scorer_reruns SET resolved=true")
 
 
+def _docker(*args):
+    import subprocess
+
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=False)
+
+
 @pytest.mark.docker
-def test_moved_scorer_environment_is_not_comparable_so_no_false_flake(api, pool, monkeypatch):
-    class Differs(DockerScorer):
+def test_scorer_tag_moved_mid_trial_cannot_change_or_misreport_what_ran(api, pool, monkeypatch):
+    alias, other = "pg-moved-scorer:t", "postgres:17-alpine"
+    real_id = _docker("image", "inspect", "--format", "{{.Id}}", "python:3.12-slim").stdout.strip()
+    assert (
+        real_id.startswith("sha256:") and _docker("tag", "python:3.12-slim", alias).returncode == 0
+    )
+    seen, moved = [], []
+
+    class Moving(DockerScorer):
         def score(self, task, submission):
+            seen.append(self.image)
             score = super().score(task, submission)
-            return dataclasses.replace(score, resolved=False)  # every rerun disagrees
+            if not moved:  # the tag moves to a different image right after the FIRST execution
+                moved.append(_docker("tag", other, alias).returncode)
+            return score
 
-    original = worker.Worker._image_id
-
-    def moved(self, image, fresh=False):
-        return "sha256:moved-tag" if fresh else original(self, image, fresh)
-
-    calls = {"n": 0}
-
-    class FirstOnlyReal(Differs):
-        def score(self, task, submission):
-            calls["n"] += 1
-            return (
-                DockerScorer.score(self, task, submission)
-                if calls["n"] % 2
-                else super().score(task, submission)
-            )
-
-    monkeypatch.setattr(worker, "DockerScorer", FirstOnlyReal)
-    monkeypatch.setattr(worker.Worker, "_image_id", moved)
-    run = _start(api, 1, "moved").json()
-    drain(pool, seconds=240)
+    monkeypatch.setattr(worker, "DockerScorer", Moving)
+    try:
+        api.post("/v1/suites/import", json=syn.import_body("rr", "v1")).raise_for_status()
+        agent = api.post(
+            "/v1/agents",
+            json={"name": "gold", "version": "1", "adapter": "mock", **BASE_AGENT,
+                  "config": {"patches": syn.gold_patches()}},
+        ).json()  # fmt: skip
+        run = api.post(
+            "/v1/runs",
+            json={
+                "client_request_id": "moved",
+                "agent": {"agent_id": agent["agent_id"]},
+                "suite": {"suite_id": "rr", "version": "v1"},
+                "task_ids": ["syn-add"],
+                "seeds": [0],
+                "scorer_version": "s1",
+                "analysis_version": "a1",
+                "scorer_reruns": 2,
+            },
+        ).json()
+        drain(pool, worker=worker.Worker(pool, poll_s=0.2, scorer_image=alias), seconds=240)
+    finally:
+        _docker("rmi", alias)  # untags only this exact alias
+    assert moved == [0] and seen == [real_id] * 3  # first score and both reruns ran the pinned ID
+    with pool.connection() as c:
+        prov = c.execute(
+            "SELECT provenance FROM results r JOIN trials t USING (trial_id) WHERE t.run_id=%s",
+            (run["run_id"],),
+        ).fetchone()["provenance"]
+        envs = {r["environment"] for r in c.execute("SELECT environment FROM scorer_reruns")}
+    assert prov["scorer_image"] == alias and prov["scorer_image_id"] == real_id
+    assert envs == {f"{alias}|{real_id}|{prov['scorer_runner_hash']}"}
     rr = _flaky(api, run["run_id"])
-    assert rr["flaky_trials"] == 0 and rr["not_comparable_trials"] == 4 and rr["stable_trials"] == 0
+    assert rr["stable_trials"] == 1 and rr["flaky_trials"] == 0 and rr["not_comparable_trials"] == 0
 
 
 @pytest.mark.docker

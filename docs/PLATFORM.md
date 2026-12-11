@@ -227,9 +227,7 @@ the same environment and with the same normal outcome differs from the first res
 case set; reruns in another environment (moved tag, new runner) or ending in infra/scorer errors make
 the trial `not_comparable`, fewer observations than configured make it `incomplete`; neither is ever
 counted as `stable`. This is evidence about the scorer, not a correction to metrics; a hostile
-submission can still make every pass agree. The first score's environment is read from its
-provenance when it is recorded, so a tag moved between the first score and its completion is not
-detectable.
+submission can still make every pass agree. The unbound scorer image is resolved to its immutable ID once, before the first score, and the first score and every rerun execute that ID (`docker run <id>`), so a tag that moves mid-trial neither changes what ran nor misreports it; provenance keeps the configured tag (`scorer_image`) and the executed ID (`scorer_image_id`, empty when nothing was scored). Bound images are digest-pinned.
 
 **Flakiness.** `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` and p50/p95
 latency; trial detail carries `analysis_tags` (status-derived; traces have no tool events yet).
