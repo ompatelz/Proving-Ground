@@ -1,7 +1,7 @@
 # Proving Ground end-to-end evaluation demo
 
 Recorded on 2026-12-10 from a clean checkout of `5955ad4927f531cb8b5fb3e4bc88eed7dcbac667`.
-The demo verifies the evaluation pipeline using two scripted agents and four synthetic tasks.
+The API, host worker, and Docker scorer completed **24 synthetic trials**. The offline verifier reproduced **12 paired outcomes** and detected a change to one exported result.
 
 ## What was run
 Isolated Compose project `pgevid` (PostgreSQL 17, migrate, API, budget proxy; ports 25432/28000; own
@@ -11,8 +11,9 @@ Suite `synthetic/synthetic-v1` (4 tasks) x seeds 0,1,2. Base = `naive-baseline/1
 Both runs completed 12/12 agent-side trials, no exclusions. Comparison created through `POST /v1/comparisons`
 (confidence 0.9, 2000 bootstrap resamples, seed 0).
 
-## Outcome (`outcome.json`, raw API data in `raw/`)
-| | |
+## Results
+
+| Metric | Recorded result |
 |---|---|
 | Base resolved / candidate resolved | 6/12 vs 12/12 |
 | Paired table (12 pairs) | both 6, only-candidate 6, only-base 0, neither 0 |
@@ -24,6 +25,8 @@ Both runs completed 12/12 agent-side trials, no exclusions. Comparison created t
 | Gate | none registered or evaluated |
 
 The confidence interval includes zero and extends beyond [-1, 1]. Proving Ground flags the four-task design as unsupported for inference.
+
+[Outcome summary](outcome.json) · [Stored comparison](raw/comparison.stored.json) · [Base export](raw/results.base.json) · [Candidate export](raw/results.candidate.json)
 
 ## Independent reproduction
 `scripts/reproduce_comparison.py` needs only `raw/` (no API, no DB). Check A re-runs

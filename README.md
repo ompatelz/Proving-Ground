@@ -1,20 +1,20 @@
 # Proving Ground
 
-**A self-hosted platform that runs coding agents in isolated sandboxes, records their trials, and
-compares agent versions on the same tasks with paired statistics and a versioned regression gate.**
+**A self-hosted evaluation platform for running, scoring, and comparing coding agents on matched tasks and seeds.**
 
-## Status (read first)
+Proving Ground uses a PostgreSQL-backed worker queue and Docker execution. Its API and dashboard
+expose trial results, artifacts, and paired comparisons that can be used in a versioned CI gate.
 
-Final audit 2026-12-10 at `main` **6871d8c** (test evidence on 5955ad4). The platform *machinery* is built and
-verified end to end on **synthetic harness data**. **Nothing here is a measured result about a real agent.** There
-is no real-agent benchmark, no public-benchmark run, no human-labelled agreement figure, no real provider call and
-no real pull-request gate comment; do not quote any of those. The project is **not claimed complete**: ten
-requirements are partial (F4, F5, F6, F7, F9, F12, F13, F17, F18, F19). The source of truth is the
-[release audit](docs/RELEASE_AUDIT.md); the short narrative is [PROJECT_STATUS](docs/PROJECT_STATUS.md).
+## Recorded demo
 
-Three things are never mixed: **implemented** (code plus a passing test or command), **measured outcome** (a
-number about a real agent or dataset; none exists) and **unavailable external dependency** (a paid provider key,
-the public dataset and its terms review, human labellers, Anvil with a model).
+The API, worker, and Docker scorer completed **24 synthetic trials**. The offline verifier
+reconstructed all **12 paired outcomes** from exported results and detected one deliberately
+changed outcome. The run verifies the pipeline with scripted agents. [Walkthrough, exports, and verification command](docs/evidence/synthetic-evaluation/README.md)
+
+## Platform status
+
+For benchmark, scorer, and deployment limits, see the [release audit](docs/RELEASE_AUDIT.md)
+and [project status](docs/PROJECT_STATUS.md).
 
 | Area | State | Where |
 |---|---|---|
@@ -29,12 +29,11 @@ the public dataset and its terms review, human labellers, Anvil with a model).
 | Queue-only benchmark | measured on one laptop, **queue only, not agent throughput** | `tools/benchmark_queue.py`, `docs/BENCHMARKS.md` |
 | Anvil adapter | **local-only, mock mode** smoke (no model, cannot edit) | `adapters/anvil/` |
 
-Real limitations that remain true: scored code shares a container with the scoring command (cooperative threat
-model only); agents submit **full-file replacements** (they see at most 2000 text files / 8 MB of a repo); a real
-benchmark needs a log-parser scorer that writes `PG_CASES`; static bearer tokens; a host-run worker; claims can
-return empty while work is queued (`SKIP LOCKED`).
+The current scorer shares a container with the code it evaluates and assumes cooperative workloads.
+Agents receive up to 2,000 text files or 8 MB and can submit full-file replacements or strict unified
+diffs. The local platform uses static bearer tokens and a host-run worker. [Submission contract](docs/ADAPTERS.md)
 
-## Prerequisites (beginner checklist, do these once)
+## Prerequisites
 
 You need four tools and about 10 GB of free disk. No paid provider, API key or account is needed: the default
 provider replays a recorded **cassette**, so spend is zero by construction.
@@ -46,7 +45,7 @@ provider replays a recorded **cassette**, so spend is zero by construction.
 | Docker Desktop (Linux containers) | sandboxes, PostgreSQL, scorer | `winget install Docker.DockerDesktop`, then start it | `docker info` prints a Server section |
 | Node 22 or newer (dashboard tests only) | `node --test` | `winget install OpenJS.NodeJS.LTS` | `node --version` |
 
-Linux/macOS: use your package manager or the vendors' installers; every command below works with `export` in place of `$env:`.
+On Linux or macOS, use your package manager or the vendor installers. The quickstart commands use PowerShell.
 New to the concepts (queues, leases, paired statistics)? [docs/PREREQUISITES.md](docs/PREREQUISITES.md) is a learning plan.
 
 Ordered path: **(1)** clone and install, **(2)** run the local checks, **(3)** start the Compose platform,
