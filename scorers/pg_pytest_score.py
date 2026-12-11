@@ -24,19 +24,22 @@ duplicate-key, too-deep or wrongly typed plugin report, an unknown status, a plu
 differs from the real process exit code, duplicate node ids, or cases that were dropped because there
 were more than MAX_CASES or their PG_CASES encoding would exceed OUT_CAP (the bound runner's own
 limits, applied while collecting, when reading the report and to the final bytes). Exit 2 is a usage
-error (unknown option, bad --timeout: a plain number of seconds in (0, 3600]); pytest is not started.
+error (Python older than 3.11, unknown option, bad --timeout: a plain number of seconds in (0, 3600]); pytest is not started.
 Required cases that never ran are simply absent from the report and are never counted as passed.
 
 Processes: pytest and everything it started are removed however the run ends (normal exit, timeout,
-exception, SIGTERM/Ctrl-C). On POSIX that is one killpg of pytest's own process group, which also
-removes background children left by tests. On Windows ``taskkill /T`` removes the live descendants of
-exactly pytest's pid at timeout or interrupt; descendants orphaned after pytest already exited cannot
-be found, so there only the timeout/interrupt paths are guaranteed. The bound runner is Linux.
+exception, SIGTERM/Ctrl-C). POSIX: one killpg of pytest's own process group, which also removes
+background children left by tests. Windows: pytest is created suspended, put into a Job Object and then
+resumed; terminating the job removes exactly that set, orphans included, and KILL_ON_JOB_CLOSE does the
+same if the supervisor itself dies. If the job cannot be set up the run fails closed (exit 3). Nothing is
+ever found or killed by process name. The bound runner is Linux; Windows is supported for development.
 
 Environment: PYTEST_ADDOPTS and PYTEST_PLUGINS are dropped, installed third-party plugins are not
 autoloaded (``--plugins`` opts in), the empty scorer-owned ini replaces repository ini files, and the
 reporter is loaded from this file's path (a repository file with the same name cannot stand in for it).
-With Python 3.11+ (PYTHONSAFEPATH) the repository is not on sys.path while the trusted code imports.
+The launcher removes the repository (the working directory) from sys.path before any trusted import, on
+every Python version, and only then puts it first, so a repository json.py or pytest.py cannot shadow
+the supervisor's or pytest's own imports.
 
 Trust model: the repository's own code runs in the same process as pytest, so a hostile repository can
 tamper with the framework; this scorer is for cooperative or merely buggy submissions, like the rest of
@@ -84,7 +87,9 @@ class _Recorder:
         self.path = path
         self.results = {}  # nodeid -> {"setup": outcome, "call": outcome, "teardown": outcome, "skip": bool}
         self.out_bytes = 2
-        self.dropped = 0
+        self.dropped_ids = (
+            set()
+        )  # hashes of distinct dropped node ids, so phases are not counted as cases
         self.duplicates = set()
         self.collection_errors = []
         self.collection_error_count = 0
@@ -99,7 +104,7 @@ class _Recorder:
             or len(self.results) >= MAX_CASES
             or self.out_bytes + size > OUT_CAP
         ):
-            self.dropped += 1
+            self.dropped_ids.add(hash(nodeid))
             return None
         self.out_bytes += size
         entry = self.results[nodeid] = {}
@@ -130,7 +135,7 @@ class _Recorder:
             "duplicates": sorted(self.duplicates),
             "collection_errors": self.collection_errors,
             "collection_error_count": self.collection_error_count,
-            "dropped": self.dropped,
+            "dropped": len(self.dropped_ids),
         }
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as handle:
@@ -163,47 +168,109 @@ def pytest_configure(config):
 # --- supervisor half: runs outside pytest --------------------------------------------------------
 
 
-def _kill_tree(proc):
-    """Kill pytest and everything it started that is still in its tree. POSIX: pytest leads its own process
-    group, so one killpg removes every descendant (even after pytest itself exited), and only those.
-    Windows: ``taskkill /T`` removes the live descendants of exactly this pid; descendants orphaned after
-    pytest already exited cannot be found there, so on Windows only timeout/interrupt cleanup is guaranteed."""
-    if os.name == "posix":
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-    else:
-        try:
-            subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                capture_output=True,
-                timeout=15,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            proc.kill()
+def _kill_group(proc):
+    """POSIX: pytest leads its own process group, so one killpg removes every descendant (even after pytest
+    itself exited, and background children a test left behind), and only those."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+class _Job:
+    """Windows: a Job Object owns pytest and every process it starts, whether they are still its children
+    or orphaned. Terminating (or just closing) the job removes exactly that set; nothing is found by name.
+    pytest is created suspended, put in the job, then resumed, so it cannot start a child first."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+
+        self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32 = self.k32
+        for name, res, args in (
+            ("CreateJobObjectW", wintypes.HANDLE, [wintypes.LPVOID, wintypes.LPCWSTR]),
+            (
+                "SetInformationJobObject",
+                wintypes.BOOL,
+                [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD],
+            ),
+            ("AssignProcessToJobObject", wintypes.BOOL, [wintypes.HANDLE, wintypes.HANDLE]),
+            ("TerminateJobObject", wintypes.BOOL, [wintypes.HANDLE, wintypes.UINT]),
+            ("CloseHandle", wintypes.BOOL, [wintypes.HANDLE]),
+        ):
+            fn = getattr(k32, name)
+            fn.restype, fn.argtypes = res, args
+
+        class Basic(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD),
+            ]  # fmt: skip
+
+        class Extended(ctypes.Structure):
+            _fields_ = [
+                ("Basic", Basic), ("IoInfo", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]  # fmt: skip
+
+        self.handle = k32.CreateJobObjectW(None, None)
+        if not self.handle:
+            raise OSError(f"CreateJobObject failed ({ctypes.get_last_error()})")
+        info = Extended()
+        info.Basic.LimitFlags = (
+            0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: also if the supervisor itself dies
+        )
+        if not k32.SetInformationJobObject(self.handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            raise OSError(f"SetInformationJobObject failed ({ctypes.get_last_error()})")
+
+    def adopt_and_resume(self, proc):
+        import ctypes
+        from ctypes import wintypes
+
+        handle = wintypes.HANDLE(int(proc._handle))  # noqa: SLF001 - the process handle Popen already owns
+        if not self.k32.AssignProcessToJobObject(self.handle, handle):
+            raise OSError(f"AssignProcessToJobObject failed ({ctypes.get_last_error()})")
+        ntdll = ctypes.WinDLL("ntdll")
+        ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+        if ntdll.NtResumeProcess(handle) != 0:
+            raise OSError("NtResumeProcess failed")
+
+    def close(self):
+        if self.handle:
+            self.k32.TerminateJobObject(self.handle, 1)
+            self.k32.CloseHandle(self.handle)
+            self.handle = None
 
 
 def _run_pytest(args, cwd, env, timeout):
     """(returncode or None on timeout, output tail). A reader thread drains the pipe so a chatty test
     cannot block, and only the last TAIL_BYTES are kept. However this ends (normal exit, timeout, an
-    exception, SIGTERM or Ctrl-C turned into SystemExit/KeyboardInterrupt), the process tree is removed."""
+    exception, SIGTERM or Ctrl-C turned into SystemExit/KeyboardInterrupt), pytest and its whole process
+    tree are removed: a process group on POSIX, a Job Object on Windows."""
     posix = os.name == "posix"
-    proc = subprocess.Popen(
-        args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, start_new_session=posix,
-    )  # fmt: skip
-    tail = [b""]
-
-    def drain():
-        for chunk in iter(lambda: proc.stdout.read(65536), b""):
-            tail[0] = (tail[0] + chunk)[-TAIL_BYTES:]
-
-    reader = threading.Thread(target=drain, daemon=True)
-    reader.start()
-    timed_out = False
+    job = None if posix else _Job()
+    proc = None
     try:
+        proc = subprocess.Popen(
+            args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, start_new_session=posix,
+            creationflags=0 if posix else 0x00000004,  # CREATE_SUSPENDED
+        )  # fmt: skip
+        if job:
+            job.adopt_and_resume(proc)
+        tail = [b""]
+
+        def drain():
+            for chunk in iter(lambda: proc.stdout.read(65536), b""):
+                tail[0] = (tail[0] + chunk)[-TAIL_BYTES:]
+
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()
+        timed_out = False
         if posix and hasattr(os, "waitid"):
             # Wait without reaping, so the pid (our process-group id) cannot be reused before the cleanup below.
             deadline = time.monotonic() + timeout
@@ -221,9 +288,17 @@ def _run_pytest(args, cwd, env, timeout):
             except subprocess.TimeoutExpired:
                 timed_out = True
     finally:
-        _kill_tree(proc)
-        proc.wait()
-        reader.join(5)  # a grandchild that kept the pipe open must not hang the scorer
+        if proc is not None:
+            if job:
+                job.close()
+            elif posix:
+                _kill_group(proc)
+            else:
+                proc.kill()
+            proc.wait()
+        elif job:
+            job.close()
+    reader.join(5)  # a grandchild that kept the pipe open must not hang the scorer
     return (None if timed_out else proc.returncode), tail[0].decode("utf-8", "replace")
 
 
@@ -299,10 +374,15 @@ def _load_report(path):
 
 
 # The reporter is loaded from this file's own path (never by module name, so a repository file called
-# pg_pytest_score.py cannot stand in for it) and registered as a plugin object; only then is the
-# repository put first on sys.path, as it would be for `python -m pytest` run from the repository.
+# pg_pytest_score.py cannot stand in for it) and registered as a plugin object. The working directory (the
+# repository) is removed from sys.path first, on every Python version, so a repository json.py or pytest.py
+# cannot shadow what the trusted code imports; only afterwards is the repository put first on sys.path, as
+# it would be for `python -m pytest` run from the repository.
 _BOOTSTRAP = """
-import importlib.util, sys
+import os, sys
+here = os.path.realpath(os.getcwd())  # the repository: never importable while the trusted code loads
+sys.path[:] = [p for p in sys.path if p and os.path.realpath(p) != here]
+import importlib.util
 spec = importlib.util.spec_from_file_location("_pg_pytest_reporter", sys.argv[1])
 reporter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reporter)
@@ -326,6 +406,10 @@ def _usage(message):
 
 
 def supervise(argv, env=None):
+    if sys.version_info < (3, 11):  # noqa: UP036 - shipped into images with unknown Pythons
+        return _usage(
+            "Python 3.11 or newer is required (the trusted import isolation relies on it)"
+        )
     env = dict(os.environ if env is None else env)
     repo = env.get("PG_REPO") or os.getcwd()
     cases_path = env.get("PG_CASES")

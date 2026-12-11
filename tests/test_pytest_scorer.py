@@ -144,15 +144,15 @@ def test_pytest_output_is_bounded(tmp_path):
     assert len(done.stdout) + len(done.stderr) < 2000
 
 
-def test_duplicate_node_ids_become_one_error_case(tmp_path):
-    done, cases, _ = run(
-        tmp_path,
-        {"tests/test_a.py": "def test_x(): pass\n"},
-        "--",
-        "tests/test_a.py",
-        "tests/test_a.py",
+def test_duplicate_node_ids_are_untrusted_and_never_a_pass(tmp_path):
+    files = {
+        "conftest.py": "def pytest_collection_modifyitems(items):\n    items.extend(list(items))\n",
+        "tests/test_a.py": "def test_x(): pass\n",
+    }  # every test runs twice, whatever the pytest version does with repeated arguments
+    done, cases, _ = run(tmp_path, files)
+    assert done.returncode == 3 and "duplicate test ids: tests/test_a.py::test_x" in done.stderr, (
+        done.stderr
     )
-    assert done.returncode == 3 and "duplicate" in done.stderr
     assert cases is None  # untrusted: no report is written, and a duplicate is never a pass
 
 
@@ -304,17 +304,17 @@ def test_recorder_caps_count_and_encoded_bytes_and_never_invents_cases():
     rec = scorer._Recorder("unused")
     for i in range(scorer.MAX_CASES + 5):
         rec.pytest_runtest_logreport(R(f"t.py::t{i}"))
-    assert len(rec.results) == scorer.MAX_CASES and rec.dropped == 5
+    assert len(rec.results) == scorer.MAX_CASES and len(rec.dropped_ids) == 5
     rec = scorer._Recorder("unused")
     rec.pytest_runtest_logreport(R("x" * (scorer.MAX_NAME + 1)))
     assert (
-        not rec.results and rec.dropped == 1
+        not rec.results and len(rec.dropped_ids) == 1
     )  # an over-long id is counted, never truncated into another name
     rec = scorer._Recorder("unused")
     per_case = scorer._cost("x" * 900)
     for i in range(scorer.OUT_CAP // per_case + 10):
         rec.pytest_runtest_logreport(R(f"{i:05d}" + "x" * 895))
-    assert rec.dropped >= 9 and rec.out_bytes <= scorer.OUT_CAP
+    assert len(rec.dropped_ids) >= 9 and rec.out_bytes <= scorer.OUT_CAP
     assert (
         len(
             json.dumps(
@@ -404,9 +404,6 @@ def _child_files(tmp_path, tail):
     return pidfile, {"tests/test_a.py": f"def test_x():\n    exec({spawn!r})\n{tail}"}
 
 
-@pytest.mark.skipif(
-    os.name != "posix", reason="Windows cannot find descendants orphaned after pytest exits"
-)
 def test_background_child_of_a_test_does_not_survive_normal_completion(tmp_path):
     pidfile, files = _child_files(tmp_path, "")
     done, cases, _ = run(tmp_path, files)
@@ -460,3 +457,82 @@ def test_ambient_pytest_environment_and_a_shadowing_repo_file_cannot_reshape_the
     )
     assert done.returncode == 0, done.stderr
     assert cases == {"tests/test_a.py::test_ok": "passed", "tests/test_a.py::test_bad": "failed"}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows interrupt delivery")
+def test_ctrl_break_to_the_scorer_removes_pytest_and_its_children_on_windows(tmp_path):
+    import signal
+
+    pidfile, files = _child_files(tmp_path, "    import time; time.sleep(120)\n")
+    repo = tmp_path / "repo"
+    for rel, body in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(body)
+    env = dict(os.environ, PG_REPO=str(repo), PG_CASES=str(tmp_path / "pg_cases.json"))
+    proc = subprocess.Popen(
+        [sys.executable, str(SCORER)], cwd=repo, env=env, stderr=subprocess.PIPE, text=True,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+    )  # fmt: skip
+    deadline = time.monotonic() + 90
+    while not pidfile.exists() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    child = int(pidfile.read_text())
+    proc.send_signal(signal.CTRL_BREAK_EVENT)
+    assert proc.wait(60) == 128 + signal.SIGBREAK
+    assert wait_gone(child) and not (tmp_path / "pg_cases.json").exists()
+
+
+def test_third_party_plugins_load_only_with_the_explicit_opt_in(tmp_path):
+    dist = tmp_path / "plugins"
+    info = dist / "pgprobe_plugin-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: pgprobe-plugin\nVersion: 1.0\n")
+    (info / "entry_points.txt").write_text("[pytest11]\npgprobe = pgprobe_mod\n")
+    mark = tmp_path / "plugin_loaded"
+    (dist / "pgprobe_mod.py").write_text(
+        f"def pytest_configure(config):\n    open({str(mark)!r}, 'w').close()\n"
+    )
+    files = {"tests/test_a.py": "def test_x(): pass\n"}
+    env = {"PYTHONPATH": str(dist)}
+    done, cases, _ = run(tmp_path / "off", files, env=env)
+    assert done.returncode == 0 and cases == {"tests/test_a.py::test_x": "passed"}
+    assert not mark.exists()  # default: ambient plugins are not loaded
+    done, cases, _ = run(tmp_path / "on", files, "--plugins", env=env)
+    assert done.returncode == 0 and cases == {"tests/test_a.py::test_x": "passed"}
+    assert mark.exists()  # explicit opt-in loads them
+
+
+def test_repository_files_named_like_stdlib_or_pytest_cannot_shadow_trusted_imports(tmp_path):
+    files = {
+        "json.py": "raise RuntimeError('repository json.py')\n",
+        "pytest.py": "raise RuntimeError('repository pytest.py')\n",
+        "importlib.py": "raise RuntimeError('repository importlib.py')\n",
+        "tests/test_a.py": "def test_ok(): pass\ndef test_bad(): assert False\n",
+    }
+    done, cases, _ = run(tmp_path, files)
+    assert done.returncode == 0, done.stderr
+    assert cases == {"tests/test_a.py::test_ok": "passed", "tests/test_a.py::test_bad": "failed"}
+
+
+def test_recorder_flags_a_repeated_phase_as_a_duplicate_and_counts_dropped_cases_once():
+    class R:
+        def __init__(self, nodeid, when):
+            self.nodeid, self.when, self.outcome, self.skipped = nodeid, when, "passed", False
+
+    rec = scorer._Recorder("unused")
+    for when in (
+        "setup",
+        "call",
+        "teardown",
+        "call",
+    ):  # the same node id reports its call phase twice
+        rec.pytest_runtest_logreport(R("t.py::a", when))
+    assert rec.duplicates == {"t.py::a"}
+    rec = scorer._Recorder("unused")
+    for when in (
+        "setup",
+        "call",
+        "teardown",
+    ):  # one over-long id reports three phases: one dropped case
+        rec.pytest_runtest_logreport(R("x" * (scorer.MAX_NAME + 1), when))
+    assert len(rec.dropped_ids) == 1

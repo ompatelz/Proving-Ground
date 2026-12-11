@@ -133,12 +133,26 @@ reporter is loaded from the scorer file's path, so a repository file of the same
 for it. The repository root is put first on `sys.path` after the trusted imports (Python 3.11+ keeps
 it off `sys.path` until then); a `src` layout needs a setup step or a path argument chosen by the owner.
 
-**Process cleanup.** Pytest and everything it started are removed however the run ends. On POSIX (the
-bound runner is Linux) pytest leads its own process group and one `killpg` removes all descendants,
-including background children a test left behind after a normal exit, on timeout, on an exception and on
-SIGTERM/Ctrl-C. On Windows (host development only) `taskkill /T` removes the live descendants of
-exactly pytest's pid on timeout or interrupt; descendants orphaned after pytest exited cannot be found
-there, so only those paths are guaranteed and tested.
+**Process cleanup.** Pytest and everything it started are removed however the run ends (normal exit,
+timeout, exception, SIGTERM/Ctrl-C). On POSIX (the bound runner is Linux) pytest leads its own process
+group and one `killpg` removes all descendants, including background children a test left behind. On
+Windows (development) pytest is created suspended, put into a Job Object and then resumed, so the job
+owns pytest and every process it starts, orphans included; terminating the job removes exactly that
+set, `KILL_ON_JOB_CLOSE` does the same if the supervisor itself dies, and if the job cannot be set up the
+run fails closed (exit 3). Nothing is found or killed by process name. Tests cover a leftover child after
+a normal exit and after a timeout on both OSes, and after SIGTERM (POSIX) or Ctrl-Break (Windows).
+Supported platforms for scoring are Linux (the Docker image) and native Windows for development; the CI
+`quality (windows-latest)` job runs these host tests.
+
+**Supported runtimes.** Python 3.11 or newer (the scorer exits 2 otherwise) and pytest 8.4.x (the version CI and the example image pin); other pytest versions are not claimed. Linux is the scoring platform; native Windows is supported for development.
+
+**Import isolation.** The launcher drops the repository (the working directory) from `sys.path` on every
+Python version before importing anything trusted, loads the reporter from the scorer file's own path and
+only then puts the repository first, so a repository `json.py`, `pytest.py` or `importlib.py` cannot
+shadow the supervisor's or pytest's imports (tested). Third-party pytest plugins are not autoloaded
+unless `--plugins` is given (smoke-tested with one synthetic `pytest11` entry point only; no real third-party plugin such as pytest-asyncio has been verified); `PYTEST_ADDOPTS` and
+`PYTEST_PLUGINS` are always dropped. The code under test can still tamper with its own pytest process:
+this is not hostile-code-proof scoring.
 
 **Trust model (unchanged).** The code under test runs inside the pytest process, so a hostile
 repository can tamper with the framework or the plugin (for example through a `conftest.py` hook that
