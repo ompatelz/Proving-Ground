@@ -57,7 +57,8 @@ import tempfile
 import threading
 import time
 
-MAX_CASES = 20_000  # the bound runner discards larger reports
+MAX_CASES = 20_000
+DROP_TRACK = 10_000  # most dropped ids remembered for the diagnostic count (then a lower bound)
 MAX_NAME = 1000
 MAX_ERRORS = 20  # collection-error messages kept (the count is kept separately)
 OUT_CAP = 4_000_000  # the bound runner discards a larger PG_CASES (and more than MAX_CASES cases)
@@ -87,9 +88,9 @@ class _Recorder:
         self.path = path
         self.results = {}  # nodeid -> {"setup": outcome, "call": outcome, "teardown": outcome, "skip": bool}
         self.out_bytes = 2
-        self.dropped_ids = (
-            set()
-        )  # hashes of distinct dropped node ids, so phases are not counted as cases
+        # Hashes of distinct dropped node ids (so phases are not counted as cases), bounded at DROP_TRACK:
+        # once full, ``dropped`` is a lower bound.
+        self.dropped_ids = set()
         self.duplicates = set()
         self.collection_errors = []
         self.collection_error_count = 0
@@ -104,7 +105,8 @@ class _Recorder:
             or len(self.results) >= MAX_CASES
             or self.out_bytes + size > OUT_CAP
         ):
-            self.dropped_ids.add(hash(nodeid))
+            if len(self.dropped_ids) < DROP_TRACK:
+                self.dropped_ids.add(hash(nodeid))
             return None
         self.out_bytes += size
         entry = self.results[nodeid] = {}
@@ -225,6 +227,8 @@ class _Job:
             0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: also if the supervisor itself dies
         )
         if not k32.SetInformationJobObject(self.handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            k32.CloseHandle(self.handle)
+            self.handle = None
             raise OSError(f"SetInformationJobObject failed ({ctypes.get_last_error()})")
 
     def adopt_and_resume(self, proc):
@@ -293,9 +297,15 @@ def _run_pytest(args, cwd, env, timeout):
                 job.close()
             elif posix:
                 _kill_group(proc)
-            else:
+            # Also the exact owned Popen: if adopt/resume failed it was never in the job (and is still suspended).
+            try:
                 proc.kill()
-            proc.wait()
+            except OSError:
+                pass
+            try:
+                proc.wait(30)
+            except subprocess.TimeoutExpired:
+                pass  # shortcut: kill was issued; do not hang the scorer on an unkillable process
         elif job:
             job.close()
     reader.join(5)  # a grandchild that kept the pipe open must not hang the scorer
@@ -488,7 +498,7 @@ def supervise(argv, env=None):
             problems.append("duplicate test ids: {}".format(", ".join(sorted(duplicates)[:10])))
         if report["dropped"]:
             problems.append(
-                f"{report['dropped']} cases were dropped (too many, too long or over the size budget)"
+                f"{'at least ' if report['dropped'] >= DROP_TRACK else ''}{report['dropped']} cases were dropped (too many, too long or over the size budget)"
             )
         if not statuses:
             problems.append("no tests were collected")

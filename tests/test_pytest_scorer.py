@@ -536,3 +536,101 @@ def test_recorder_flags_a_repeated_phase_as_a_duplicate_and_counts_dropped_cases
     ):  # one over-long id reports three phases: one dropped case
         rec.pytest_runtest_logreport(R("x" * (scorer.MAX_NAME + 1), when))
     assert len(rec.dropped_ids) == 1
+
+
+# --- Job Object setup failures must not leave a suspended pytest behind --------------------------
+
+
+def _suspended_child_args(tmp_path):
+    pidfile = tmp_path / "pid"
+    code = f"import os,time;open({str(pidfile)!r},'w').write(str(os.getpid()));time.sleep(120)"
+    return [sys.executable, "-c", code], pidfile
+
+
+def _recording_popen(monkeypatch):
+    procs = []
+    real = subprocess.Popen
+
+    def popen(*a, **kw):
+        procs.append(real(*a, **kw))
+        return procs[-1]
+
+    monkeypatch.setattr(scorer.subprocess, "Popen", popen)
+    return procs
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Job Objects")
+@pytest.mark.parametrize("fail_at", ["assign", "resume"])
+def test_job_setup_failure_terminates_the_owned_child_quickly(tmp_path, monkeypatch, fail_at):
+    real_adopt = scorer._Job.adopt_and_resume
+
+    def failing(self, proc):
+        if fail_at == "resume":  # in the job, still suspended
+            real_adopt_assign_only(self, proc)
+        raise OSError(f"forced {fail_at} failure")
+
+    def real_adopt_assign_only(self, proc):
+        from ctypes import wintypes
+
+        assert self.k32.AssignProcessToJobObject(self.handle, wintypes.HANDLE(int(proc._handle)))
+
+    monkeypatch.setattr(scorer._Job, "adopt_and_resume", failing)
+    procs = _recording_popen(monkeypatch)
+    args, _ = _suspended_child_args(tmp_path)
+    start = time.monotonic()
+    with pytest.raises(OSError, match=f"forced {fail_at}"):
+        scorer._run_pytest(args, str(tmp_path), dict(os.environ), 60)
+    assert time.monotonic() - start < 20
+    assert len(procs) == 1 and procs[0].poll() is not None  # the suspended child is gone
+    assert real_adopt  # the real method stays untouched for other tests
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Job Objects")
+def test_scorer_exits_3_quickly_when_job_assignment_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        scorer._Job, "adopt_and_resume", lambda self, proc: (_ for _ in ()).throw(OSError("forced"))
+    )
+    procs = _recording_popen(monkeypatch)
+    suite = tmp_path / "repo"
+    suite.mkdir()
+    (suite / "test_a.py").write_text("def test_x(): pass")
+    monkeypatch.setenv("PG_REPO", str(suite))
+    monkeypatch.setenv("PG_CASES", str(tmp_path / "cases.json"))
+    monkeypatch.setattr(sys, "argv", ["pg_pytest_score", "--timeout", "60"])
+    start = time.monotonic()
+    code = scorer.main()
+    assert code == 3 and time.monotonic() - start < 20
+    assert procs and all(p.poll() is not None for p in procs)
+    assert not (tmp_path / "cases.json").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Job Objects")
+def test_job_closes_its_handle_when_set_information_fails(monkeypatch):
+    import ctypes
+
+    closed = []
+    real_windll = ctypes.WinDLL
+
+    class Proxy:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __getattr__(self, name):
+            if name == "SetInformationJobObject":
+                return lambda *a: 0
+            if name == "CloseHandle":
+                return lambda h: closed.append(h) or self.inner.CloseHandle(h)
+            return getattr(self.inner, name)
+
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: Proxy(real_windll(*a, **k)))
+    with pytest.raises(OSError, match="SetInformationJobObject"):
+        scorer._Job()
+    assert len(closed) == 1
+
+
+def test_dropped_tracking_is_bounded_and_reports_a_lower_bound(tmp_path):
+    rec = scorer._Recorder(str(tmp_path / "r.json"))
+    rec.out_bytes = scorer.OUT_CAP  # everything is over budget, so every id is dropped
+    for i in range(scorer.DROP_TRACK + 50):
+        rec._entry(f"t::{i}")
+    assert len(rec.dropped_ids) == scorer.DROP_TRACK
