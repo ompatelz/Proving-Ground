@@ -79,12 +79,12 @@ Evidence commit **5955ad4** (#18); #27 merged afterwards and only changes test/b
 
 ## Remaining requirements
 
-Partial (see the audit for each): F4 (no real public subset or log-parser scorer), F5 (controls block bound suites only),
+Partial (see the audit for each): F4 (no real public subset or images; the only scorer adapter is pytest, proven on a synthetic repo), F5 (controls block bound suites only),
 F6 (full-file replacements), F7 (Anvil mock mode only), F9 (cooperative scorer), F12 (real provider never called),
 F13 (no trace-reasoning test, no per-artifact policy), F17 (MDE assumptions supplied by the caller), F18 (no scorer-rerun
 flake detection), F19 (no human labels).
 
-* **Implementable now:** F13 test, F5 policy input, F6 diffs, F9 separate runner, a real-harness log parser, MDE default
+* **Implementable now:** F13 test, F5 policy input, F6 diffs, F9 separate runner, scorer adapters for non-pytest harnesses, MDE default
   set, token rotation notes.
 * **Needs an owner decision or a human:** dataset terms review, the first capped real-provider spend, human labelling,
   a gate comment on a real pull request.
@@ -95,7 +95,7 @@ flake detection), F19 (no human labels).
 ## Limitations that stay true
 
 * Cooperative-agent threat model: scored code shares a container with the scoring command and can forge results.
-* Submissions are full-file replacements (an agent sees at most 2000 text files / 8 MB of a repository); a real harness needs a log-parser scorer.
+* Submissions are full-file replacements (an agent sees at most 2000 text files / 8 MB of a repository); a real harness needs reviewed data, pinned images and a scorer that writes `PG_CASES` (pytest: `scorers/pg_pytest_score.py`).
 * Static bearer tokens, a host-run worker, and `FOR UPDATE SKIP LOCKED` claims that can return empty while work is queued (invariants hold; throughput with few runs and many workers is lower than ideal).
 * Budgets are a ledger with conservative accounting, not a billing guarantee; the real-provider path has only
   run against a stub.

@@ -58,8 +58,8 @@ The manifest's `image_id` is read from `docker build --iidfile`, not from the mu
  "config": {"command": ["anvil-pg-adapter"], "model_mode": "mock"}}
 ```
 
-`config.command` is required today: `sandbox.agent_command` reads `config["command"]` directly even
-though `docs/ADAPTERS.md` says it defaults to `anvil-pg-adapter` (reported to the platform owner).
+`config.command` is optional: `sandbox.agent_command` defaults it to `anvil-pg-adapter`, as `docs/ADAPTERS.md`
+documents (this was a mismatch before #18; `tests/test_sandbox_command.py` pins the default).
 Allowed config keys are `command`, `model_mode` (only `mock`) and `timeout_s` (1..600); anything
 else, including a hosted `model`, is refused with exit 6.
 
