@@ -97,6 +97,32 @@ def _run(api, agent_id, request_id):
     )
 
 
+def _diff_agent(api, diffs, name):
+    r = api.post(
+        "/v1/agents",
+        json={
+            "name": name, "version": "1", "adapter": "mock", "image": "python:3.12-slim",
+            "model": "m", "source_revision": "a" * 40, "config": {"diffs": diffs},
+        },
+    )  # fmt: skip
+    assert r.status_code in (200, 201), r.text
+    return r.json()["agent_id"]
+
+
+def _add_diff(path, text):
+    lines = text.splitlines()
+    body = "".join(f"+{line}\n" for line in lines)
+    head = f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n"
+    return head + f"@@ -0,0 +1,{len(lines)} @@\n{body}"
+
+
+def _delete_diff(path, text):
+    lines = text.splitlines()
+    body = "".join(f"-{line}\n" for line in lines)
+    head = f"diff --git a/{path} b/{path}\ndeleted file mode 100644\n--- a/{path}\n+++ /dev/null\n"
+    return head + f"@@ -1,{len(lines)} +0,0 @@\n{body}"
+
+
 def _cases(pool, run_id):
     with pool.connection() as c:
         row = c.execute(
@@ -176,3 +202,34 @@ def test_real_pytest_controls_and_exact_case_accounting(api, pool, image):
     status, ok, detail = _results(pool, broken)["pytest-calc-0"]
     assert (status, ok) == ("completed", False) and "scoring command exit=3" in detail
     assert "collection errors" in detail
+
+    # The same task through real unified diffs (pg-unified-diff/1, applied by the platform), not full-file replacements.
+    gold = (EXAMPLE / "gold.patch").read_text()
+    util = (EXAMPLE / "repo" / "util.py").read_text()
+    diff_good = _run(
+        api,  # modifies calc.py and adds a file in one diff
+        _diff_agent(api, {task: gold + _add_diff("NOTES.md", "fixed add()\n")}, "diff-good"),
+        "diff-good",
+    ).json()["run_id"]
+    diff_hidden = _run(
+        api,  # a diff that touches the hidden test path is refused before anything runs
+        _diff_agent(
+            api, {task: _add_diff("tests/test_calc.py", "def test_add(): pass\n")}, "diff-hidden"
+        ),
+        "diff-hidden",
+    ).json()["run_id"]
+    diff_delete = _run(
+        api,  # fixes add() but deletes util.py: the P2P module cannot be imported, so nothing resolves
+        _diff_agent(api, {task: gold + _delete_diff("util.py", util)}, "diff-delete"),
+        "diff-delete",
+    ).json()["run_id"]
+    drain(pool, seconds=420)
+
+    cases, ok, detail = _cases(pool, diff_good)
+    assert ok is True, detail
+    assert cases["tests/test_calc.py::test_add"] == "passed"
+    assert cases["tests/test_util.py::test_neg"] == "passed"
+    status, ok, detail = _results(pool, diff_hidden)[task]
+    assert status == "agent_error", (status, ok, detail)
+    status, ok, detail = _results(pool, diff_delete)[task]
+    assert (status, ok) == ("completed", False) and "scoring command exit=3" in detail, detail

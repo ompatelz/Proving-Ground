@@ -79,7 +79,7 @@ authored synthetic repository** (`examples/pytest-bound/`). It is a harness capa
 benchmark result: no public dataset, image or agent capability is claimed.
 
 **How it works.** The file is both halves of the adapter. As a script it is a small trusted supervisor:
-it runs `python -m pytest` in its own process group with the same file loaded as a pytest plugin, waits
+it runs pytest in its own process group with the same file loaded (from its own path) as a pytest plugin, waits
 with a deadline, validates what the plugin recorded and only then writes `$PG_CASES` (temporary file +
 `os.replace`, so a half-written report is never read). The plugin records one result per **pytest node
 id** from pytest's structured `pytest_runtest_logreport` / `pytest_collectreport` hooks, never from
@@ -99,12 +99,19 @@ Required cases that never ran (not collected, deselected, a file that failed to 
 
 **Exit status.** `0` means "a trustworthy report was written", even when tests failed; the verdict
 (every F2P and P2P case present and `passed`) stays with `binding.evaluate_cases`. Exit `3` means the
-report cannot be trusted and the trial cannot resolve: pytest killed by a signal, timed out, crashed or
-exited with a code other than 0/1 (for example 2 interrupted, 5 nothing collected), collection errors,
-no tests collected, no complete plugin report, a report that contradicts pytest's exit code, duplicate
-node ids, more than 20 000 cases or ids over 1000 characters. Exit `2` is a usage error. When a report
-exists it is still written, for diagnosis. The output echoed to the runner is bounded (3 KB of pytest's
-tail plus the reasons plus a one-line count summary); pytest's full output is never stored.
+report cannot be trusted and the trial cannot resolve, and **no `PG_CASES` file is written**: pytest
+killed by a signal, timed out, crashed or exited with a code other than 0/1 (for example 2
+interrupted, 5 nothing collected), collection errors, no tests collected, a missing, oversized (over
+8 MB), malformed, duplicate-key, too-deep or wrongly typed plugin report, an unknown status, a plugin
+exit status that differs from the real process exit code, duplicate node ids, or cases that had to be
+dropped. The count and size limits are the bound runner's own (20 000 cases, 4 000 000 encoded bytes
+of `PG_CASES`, ids of at most 1000 characters) and are applied three times: while the plugin collects
+(never keeping more than fits, and counting what it dropped), when the supervisor reads the report
+(size cap before any JSON parsing, then a strict schema check), and on the final bytes. Exit `2` is a
+usage error (unknown option; `--timeout` must be a plain number of seconds above 0 and at most 3600,
+so `true`, `nan`, `inf`, `1e3`, negative or missing values are refused before pytest starts). The
+output echoed to the runner is bounded (3 KB of pytest's tail plus the reasons plus a one-line count
+summary); pytest's full output is never stored.
 
 **Using it.** Install pytest in the task image, copy the file *outside* the repository, and use it as
 the scoring command:
@@ -117,12 +124,21 @@ COPY pg_pytest_score.py /opt/pg_pytest_score.py
 # scoring.command: python /opt/pg_pytest_score.py --timeout 120 -- tests
 ```
 
-Options: `--timeout SECONDS` (default 600, inside the plan's own scorer timeout), `--noconftest`,
+Options: `--timeout SECONDS` (default 600; keep it below the plan's own scorer timeout), `--noconftest`,
 `--plugins` (re-enable installed third-party pytest plugins such as pytest-asyncio; they are off by
-default so they cannot reshape the report), and `-- PYTEST_ARGS` (default `.`). The run uses an empty
-scorer-owned config, so repository `pytest.ini`/`addopts` (which a submission may overwrite) cannot
-select or deselect tests. The repository root is on `sys.path` (`python -m pytest` from `$PG_REPO`); a
-`src` layout needs a setup step or a path argument chosen by the owner.
+default so they cannot reshape the report; `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` are always dropped),
+and `-- PYTEST_ARGS` (default `.`). The run uses an empty scorer-owned config, so repository
+`pytest.ini`/`addopts` (which a submission may overwrite) cannot select or deselect tests, and the
+reporter is loaded from the scorer file's path, so a repository file of the same name cannot stand in
+for it. The repository root is put first on `sys.path` after the trusted imports (Python 3.11+ keeps
+it off `sys.path` until then); a `src` layout needs a setup step or a path argument chosen by the owner.
+
+**Process cleanup.** Pytest and everything it started are removed however the run ends. On POSIX (the
+bound runner is Linux) pytest leads its own process group and one `killpg` removes all descendants,
+including background children a test left behind after a normal exit, on timeout, on an exception and on
+SIGTERM/Ctrl-C. On Windows (host development only) `taskkill /T` removes the live descendants of
+exactly pytest's pid on timeout or interrupt; descendants orphaned after pytest exited cannot be found
+there, so only those paths are guaranteed and tested.
 
 **Trust model (unchanged).** The code under test runs inside the pytest process, so a hostile
 repository can tamper with the framework or the plugin (for example through a `conftest.py` hook that
@@ -135,10 +151,10 @@ submission may write files pytest imports (`conftest.py`, plugins), pin them thr
 **Worked example.** `examples/pytest-bound/` holds a locally authored repository (`repo/`), hidden
 tests (`hidden/test_calc.py`), a gold patch, a `Dockerfile` and `make_suite.py`, which prints the
 `pg-custom-suite/1` document for a given image. `tests/test_pytest_scorer_docker.py` builds the image and
-drives it through the normal path: gold control 8/8 required cases passed (plus one reported `skipped`),
+drives it through the normal path (full-file replacements and real `pg-unified-diff/1` diffs): gold control 8/8 required cases passed (plus one reported `skipped`),
 empty control with exactly the two F2P cases `failed`, a correct fix resolved, a tamper that
 overwrites the hidden test restored and failed, an agent that shrinks the visible P2P tests left with
-the other cases reported `missing`, and a syntax error giving scorer exit 3 and no resolution.
+the other cases reported `missing`, and a syntax error giving scorer exit 3 and no resolution. The same task through unified diffs: a diff that modifies `calc.py` and adds a file resolves, a diff touching the hidden test path is an `agent_error`, and a diff that fixes `calc.py` but deletes `util.py` leaves scorer exit 3 (collection error) and nothing resolved.
 
 **Supplying public data later (owner action, not done here).** An owner who has reviewed a public
 dataset's terms would: import it with a recorded `TermsReview` (`docs/IMPORTERS.md`); build one image per

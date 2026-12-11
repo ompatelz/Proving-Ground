@@ -11,20 +11,21 @@ import textwrap
 import time
 from pathlib import Path
 
+import pytest
+
 from proving_ground.binding import evaluate_cases
 
 SCORER = Path(__file__).resolve().parents[1] / "scorers" / "pg_pytest_score.py"
 
 
-def run(tmp_path, files, *args, timeout=120):
+def run(tmp_path, files, *args, timeout=120, env=None):
     repo = tmp_path / "repo"
     for rel, body in files.items():
         path = repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(textwrap.dedent(body))
     cases = tmp_path / "pg_cases.json"
-    env = dict(os.environ, PG_REPO=str(repo), PG_CASES=str(cases))
-    env.pop("PYTEST_ADDOPTS", None)
+    env = dict(os.environ, PG_REPO=str(repo), PG_CASES=str(cases), **(env or {}))
     started = time.monotonic()
     done = subprocess.run(
         [sys.executable, str(SCORER), *args], cwd=repo, env=env, capture_output=True, text=True, timeout=timeout
@@ -103,8 +104,10 @@ def test_collection_errors_are_untrusted_and_nothing_is_reported(tmp_path):
         },
     )
     assert done.returncode == 3
-    assert "collection errors: tests/test_broken.py" in done.stderr, done.stderr
-    assert cases == {}  # pytest stops at collection errors: nothing ran, nothing is invented
+    assert "collection errors (1): tests/test_broken.py" in done.stderr, done.stderr
+    assert (
+        cases is None
+    )  # untrusted runs leave no PG_CASES behind; pytest ran nothing and nothing is invented
 
 
 def test_no_tests_collected_is_nonzero(tmp_path):
@@ -150,7 +153,7 @@ def test_duplicate_node_ids_become_one_error_case(tmp_path):
         "tests/test_a.py",
     )
     assert done.returncode == 3 and "duplicate" in done.stderr
-    assert cases == {"tests/test_a.py::test_x": "error"}  # one entry, never a pass
+    assert cases is None  # untrusted: no report is written, and a duplicate is never a pass
 
 
 def test_repository_ini_and_addopts_cannot_reshape_the_run(tmp_path):
@@ -191,8 +194,10 @@ def test_a_report_that_contradicts_pytests_exit_code_is_untrusted(tmp_path):
         "tests/test_a.py": "def test_bad(): assert False\n",
     }
     done, cases, _ = run(tmp_path, files)
-    assert done.returncode == 3 and "failing cases but pytest exited 0" in done.stderr, done.stderr
-    assert cases == {"tests/test_a.py::test_bad": "failed"}
+    assert done.returncode == 3 and "plugin recorded pytest exit status 1" in done.stderr, (
+        done.stderr
+    )
+    assert cases is None
 
 
 def test_unknown_option_and_missing_environment_are_usage_errors(tmp_path):
@@ -200,3 +205,258 @@ def test_unknown_option_and_missing_environment_are_usage_errors(tmp_path):
     env = {k: v for k, v in os.environ.items() if k != "PG_CASES"}
     done = subprocess.run([sys.executable, str(SCORER)], env=env, capture_output=True, text=True)
     assert done.returncode == 2 and "PG_CASES" in done.stderr
+
+
+# --- hardening: timeout argument, untrusted report, size caps, process tree, environment -------------
+
+
+def _load_scorer_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pg_pytest_score_under_test", SCORER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+scorer = _load_scorer_module()
+
+
+@pytest.mark.parametrize(
+    "value", ["", "abc", "true", "True", "nan", "inf", "-1", "0", "0.0", "3601", "1e3", "+5", " 5"]
+)
+def test_bad_timeout_is_a_usage_error_and_pytest_never_starts(tmp_path, value):
+    sentinel = tmp_path / "pytest_ran"
+    files = {"tests/test_a.py": f"open({str(sentinel)!r}, 'w').close()\ndef test_x(): pass\n"}
+    done, cases, _ = run(tmp_path, files, "--timeout", value)
+    assert done.returncode == 2 and "--timeout" in done.stderr, done.stderr
+    assert not sentinel.exists() and cases is None
+
+
+def test_missing_timeout_value_is_a_usage_error(tmp_path):
+    done, cases, _ = run(tmp_path, {"tests/test_a.py": "def test_x(): pass\n"}, "--timeout")
+    assert done.returncode == 2 and "--timeout" in done.stderr and cases is None
+
+
+def test_sensible_timeout_values_are_accepted():
+    assert scorer._parse_timeout("120") == 120.0 and scorer._parse_timeout("0.5") == 0.5
+    assert scorer._parse_timeout(str(int(scorer.MAX_TIMEOUT))) == scorer.MAX_TIMEOUT
+
+
+def _write_report(tmp_path, raw):
+    path = tmp_path / "report.json"
+    path.write_bytes(raw if isinstance(raw, bytes) else json.dumps(raw).encode())
+    return str(path)
+
+
+GOOD = {
+    "complete": True, "exitstatus": 0, "cases": {"t.py::a": "passed"}, "duplicates": [],
+    "collection_errors": [], "collection_error_count": 0, "dropped": 0,
+}  # fmt: skip
+
+
+def test_a_well_formed_report_loads(tmp_path):
+    report, why = scorer._load_report(_write_report(tmp_path, GOOD))
+    assert why is None and report["cases"] == {"t.py::a": "passed"}
+
+
+@pytest.mark.parametrize(
+    "raw, fragment",
+    [
+        (b"", "not valid JSON"),
+        (b"\xff\xfe not utf-8", "not valid JSON"),
+        (b'{"complete": true, "complete": true}', "not valid JSON"),  # duplicate key
+        (b"[" * 200_000, "not valid JSON"),  # nesting bomb: RecursionError, not a traceback
+        (b" " * (scorer.REPORT_CAP + 1), "larger than"),
+        (b"[]", "wrong shape"),
+        (json.dumps({**GOOD, "cases": []}).encode(), "cases are not an object"),
+        (json.dumps({**GOOD, "cases": {"t.py::a": "banana"}}).encode(), "bad case name or status"),
+        (json.dumps({**GOOD, "cases": {"t.py::a": 7}}).encode(), "bad case name or status"),
+        (json.dumps({**GOOD, "cases": {"": "passed"}}).encode(), "bad case name or status"),
+        (json.dumps({**GOOD, "cases": {"x" * 1001: "passed"}}).encode(), "bad case name or status"),
+        (json.dumps({**GOOD, "complete": False}).encode(), "not marked complete"),
+        (json.dumps({**GOOD, "exitstatus": True}).encode(), "not marked complete or has a bad exit"),
+        (json.dumps({**GOOD, "exitstatus": "0"}).encode(), "not marked complete or has a bad exit"),
+        (json.dumps({**GOOD, "duplicates": ["unknown"]}).encode(), "duplicates are malformed"),
+        (json.dumps({**GOOD, "collection_errors": "x"}).encode(), "collection errors are malformed"),
+        (json.dumps({**GOOD, "dropped": -1}).encode(), "dropped is malformed"),
+        (json.dumps({**GOOD, "extra": 1}).encode(), "wrong shape"),
+        (json.dumps({k: v for k, v in GOOD.items() if k != "dropped"}).encode(), "wrong shape"),
+    ],
+    ids=['empty', 'not-utf8', 'duplicate-key', 'nesting-bomb', 'oversize', 'list', 'cases-list', 'status-banana', 'status-int', 'empty-name', 'long-name', 'incomplete', 'exit-bool', 'exit-str', 'dup-unknown', 'errors-str', 'dropped-negative', 'extra-key', 'missing-key'],
+)  # fmt: skip
+def test_malformed_untrusted_reports_are_rejected_cleanly(tmp_path, raw, fragment):
+    report, why = scorer._load_report(_write_report(tmp_path, raw))
+    assert report is None and fragment in why
+
+
+def test_a_missing_report_is_rejected(tmp_path):
+    report, why = scorer._load_report(str(tmp_path / "absent.json"))
+    assert report is None and "no complete report" in why
+
+
+def test_recorder_caps_count_and_encoded_bytes_and_never_invents_cases():
+    class R:
+        def __init__(self, nodeid):
+            self.nodeid, self.when, self.outcome = nodeid, "call", "passed"
+            self.skipped = False
+
+    rec = scorer._Recorder("unused")
+    for i in range(scorer.MAX_CASES + 5):
+        rec.pytest_runtest_logreport(R(f"t.py::t{i}"))
+    assert len(rec.results) == scorer.MAX_CASES and rec.dropped == 5
+    rec = scorer._Recorder("unused")
+    rec.pytest_runtest_logreport(R("x" * (scorer.MAX_NAME + 1)))
+    assert (
+        not rec.results and rec.dropped == 1
+    )  # an over-long id is counted, never truncated into another name
+    rec = scorer._Recorder("unused")
+    per_case = scorer._cost("x" * 900)
+    for i in range(scorer.OUT_CAP // per_case + 10):
+        rec.pytest_runtest_logreport(R(f"{i:05d}" + "x" * 895))
+    assert rec.dropped >= 9 and rec.out_bytes <= scorer.OUT_CAP
+    assert (
+        len(
+            json.dumps(
+                [{"name": n, "status": "passed"} for n in rec.results], separators=(",", ":")
+            )
+        )
+        <= scorer.OUT_CAP
+    )
+
+
+def _lying_conftest(payload_expr):
+    return (
+        "import os, pytest\n@pytest.hookimpl(trylast=True)\n"
+        "def pytest_sessionfinish(session, exitstatus):\n"
+        f"    open(os.environ['PG_PYTEST_REPORT'], 'wb').write({payload_expr})\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "payload_expr, fragment",
+    [
+        ("b'x' * 9_000_000", "larger than"),
+        ("b'[' * 300000", "not valid JSON"),
+        ("b'{\"cases\": {}}'", "wrong shape"),
+        (
+            'b\'{"complete":true,"exitstatus":0,"cases":{"tests/test_a.py::test_x":"banana"},'
+            '"duplicates":[],"collection_errors":[],"collection_error_count":0,"dropped":0}\'',
+            "bad case name or status",
+        ),
+    ],
+)
+def test_a_forged_report_exits_3_with_no_cases_file_and_no_traceback(
+    tmp_path, payload_expr, fragment
+):
+    files = {
+        "conftest.py": _lying_conftest(payload_expr),
+        "tests/test_a.py": "def test_x(): pass\n",
+    }
+    done, cases, _ = run(tmp_path, files)
+    assert done.returncode == 3 and cases is None
+    assert fragment in done.stderr and "Traceback" not in done.stderr.split("pg_pytest_score:")[-1]
+
+
+def test_too_many_bytes_of_case_names_is_untrusted_not_silently_dropped(tmp_path):
+    files = {
+        "tests/test_big.py": (
+            "import pytest\n"
+            "@pytest.mark.parametrize('n', range(5600), ids=lambda n: 'x' * 800 + str(n))\n"
+            "def test_x(n): pass\n"
+        )
+    }
+    done, cases, _ = run(tmp_path, files, timeout=300)
+    assert done.returncode == 3 and cases is None
+    assert "cases were dropped" in done.stderr, done.stderr[-600:]
+
+
+def alive(pid):
+    if os.name == "posix":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        try:  # a zombie is dead for our purposes
+            return Path(f"/proc/{pid}/stat").read_text().split(") ")[-1][0] != "Z"
+        except OSError:
+            return True
+    out = subprocess.run(
+        ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True
+    ).stdout
+    return str(pid) in out
+
+
+def wait_gone(pid, seconds=15):
+    deadline = time.monotonic() + seconds
+    while alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return not alive(pid)
+
+
+def _child_files(tmp_path, tail):
+    pidfile = tmp_path / "child.pid"
+    spawn = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+        f"open({str(pidfile)!r}, 'w').write(str(child.pid))\n"
+    )
+    return pidfile, {"tests/test_a.py": f"def test_x():\n    exec({spawn!r})\n{tail}"}
+
+
+@pytest.mark.skipif(
+    os.name != "posix", reason="Windows cannot find descendants orphaned after pytest exits"
+)
+def test_background_child_of_a_test_does_not_survive_normal_completion(tmp_path):
+    pidfile, files = _child_files(tmp_path, "")
+    done, cases, _ = run(tmp_path, files)
+    assert done.returncode == 0 and cases == {"tests/test_a.py::test_x": "passed"}
+    assert wait_gone(int(pidfile.read_text()))
+
+
+def test_background_child_does_not_survive_a_timeout(tmp_path):
+    pidfile, files = _child_files(tmp_path, "    import time; time.sleep(120)\n")
+    done, cases, _ = run(
+        tmp_path, files, "--timeout", "25"
+    )  # generous: a slow start must not hide the check
+    assert done.returncode == 3 and "timed out" in done.stderr and cases is None
+    assert pidfile.exists(), (
+        "the test never started its child within the timeout: " + done.stderr[-300:]
+    )
+    assert wait_gone(int(pidfile.read_text()))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signal delivery")
+def test_sigterm_to_the_scorer_removes_pytest_and_its_children(tmp_path):
+    import signal
+
+    pidfile, files = _child_files(tmp_path, "    import time; time.sleep(120)\n")
+    repo = tmp_path / "repo"
+    for rel, body in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(body)
+    env = dict(os.environ, PG_REPO=str(repo), PG_CASES=str(tmp_path / "pg_cases.json"))
+    proc = subprocess.Popen(
+        [sys.executable, str(SCORER)], cwd=repo, env=env, stderr=subprocess.PIPE, text=True
+    )
+    deadline = time.monotonic() + 60
+    while not pidfile.exists() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    child = int(pidfile.read_text())
+    proc.send_signal(signal.SIGTERM)
+    assert proc.wait(30) == 128 + signal.SIGTERM
+    assert wait_gone(child) and not (tmp_path / "pg_cases.json").exists()
+
+
+def test_ambient_pytest_environment_and_a_shadowing_repo_file_cannot_reshape_the_run(tmp_path):
+    files = {
+        "pg_pytest_score.py": "raise RuntimeError('repository file posing as the reporter')\n",
+        "tests/test_a.py": "def test_ok(): pass\ndef test_bad(): assert False\n",
+    }
+    done, cases, _ = run(
+        tmp_path,
+        files,
+        env={"PYTEST_ADDOPTS": "-k nothing_matches", "PYTEST_PLUGINS": "no_such_plugin_module"},
+    )
+    assert done.returncode == 0, done.stderr
+    assert cases == {"tests/test_a.py::test_ok": "passed", "tests/test_a.py::test_bad": "failed"}

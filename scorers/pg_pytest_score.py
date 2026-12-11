@@ -6,43 +6,69 @@ the task's scoring command:
 
     python /opt/pg_pytest_score.py [--timeout SECONDS] [--noconftest] [--plugins] [-- PYTEST_ARGS...]
 
-The file plays two roles. Run as a script it is the supervisor: it starts pytest in its own process
-group with this same file loaded as a pytest plugin, waits with a deadline, validates what the plugin
-recorded and only then writes $PG_CASES (temporary file + os.replace, so a partial report is never read).
-Loaded with ``-p`` it is the plugin: it records one result per pytest node id from the structured
-``pytest_runtest_logreport`` / ``pytest_collectreport`` hooks, never from console output.
+The file plays two roles. Run as a script it is the supervisor: it starts pytest (in its own process
+group) with this file loaded from its own path as a pytest plugin object, waits with a deadline, validates
+what the plugin recorded and only then writes $PG_CASES (temporary file + os.replace). As a plugin it
+records one result per pytest node id from the structured ``pytest_runtest_logreport`` /
+``pytest_collectreport`` hooks, never from console output.
 
 Case names are pytest node ids relative to $PG_REPO (``tests/test_calc.py::test_add``). Statuses:
 passed, failed (the test body failed), error (setup/teardown error, duplicate node id), skipped
 (skip, xfail and xpass all count as skipped: none of them is a pass).
 
 Exit status 0 means "a trustworthy report was written" even when tests failed: the verdict is the
-platform's job (every F2P and P2P case present and passed). Anything that makes the report untrustworthy
-exits nonzero (and the report is still written when one exists, for diagnosis): pytest killed by a
-signal, timed out, crashed or exited with a code other than 0/1, collection errors, no tests collected,
-missing or incomplete plugin report, a plugin report that disagrees with pytest's exit code,
-duplicate node ids, or more than MAX_CASES cases. Required cases that never ran are simply absent from
-the report and are therefore never counted as passed.
+platform's job (every F2P and P2P case present and passed). Exit 3 means the report is untrusted and
+**no PG_CASES file is written**: pytest killed by a signal, timed out, crashed or exited with a code
+other than 0/1, collection errors, no tests collected, a missing, oversized (REPORT_CAP), malformed,
+duplicate-key, too-deep or wrongly typed plugin report, an unknown status, a plugin exit status that
+differs from the real process exit code, duplicate node ids, or cases that were dropped because there
+were more than MAX_CASES or their PG_CASES encoding would exceed OUT_CAP (the bound runner's own
+limits, applied while collecting, when reading the report and to the final bytes). Exit 2 is a usage
+error (unknown option, bad --timeout: a plain number of seconds in (0, 3600]); pytest is not started.
+Required cases that never ran are simply absent from the report and are never counted as passed.
+
+Processes: pytest and everything it started are removed however the run ends (normal exit, timeout,
+exception, SIGTERM/Ctrl-C). On POSIX that is one killpg of pytest's own process group, which also
+removes background children left by tests. On Windows ``taskkill /T`` removes the live descendants of
+exactly pytest's pid at timeout or interrupt; descendants orphaned after pytest already exited cannot
+be found, so there only the timeout/interrupt paths are guaranteed. The bound runner is Linux.
+
+Environment: PYTEST_ADDOPTS and PYTEST_PLUGINS are dropped, installed third-party plugins are not
+autoloaded (``--plugins`` opts in), the empty scorer-owned ini replaces repository ini files, and the
+reporter is loaded from this file's path (a repository file with the same name cannot stand in for it).
+With Python 3.11+ (PYTHONSAFEPATH) the repository is not on sys.path while the trusted code imports.
 
 Trust model: the repository's own code runs in the same process as pytest, so a hostile repository can
 tamper with the framework; this scorer is for cooperative or merely buggy submissions, like the rest of
-the bound runner. It does protect against the cheap accidents: it ignores repository ini files and
-``addopts`` (it uses its own empty config), does not autoload installed third-party pytest plugins
-(``--plugins`` re-enables them, for example pytest-asyncio), disables the cache plugin, and rejects reports whose
-counts contradict pytest's exit code. Pin ``conftest.py`` through the task's ``test_files`` if the
-submission is allowed to write files that pytest would import.
+the bound runner. Pin ``conftest.py`` through the task's ``test_files`` if the submission is allowed to
+write files that pytest would import.
 """
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 MAX_CASES = 20_000  # the bound runner discards larger reports
 MAX_NAME = 1000
+MAX_ERRORS = 20  # collection-error messages kept (the count is kept separately)
+OUT_CAP = 4_000_000  # the bound runner discards a larger PG_CASES (and more than MAX_CASES cases)
+REPORT_CAP = 8_000_000  # bytes of plugin report read before any JSON parsing
+MAX_TIMEOUT = 3600.0
+STATUSES = ("passed", "failed", "error", "skipped")
+CASE_OVERHEAD = 36  # bytes around a name in PG_CASES: {"name":"...","status":"passed"},
+
+
+def _cost(name):
+    """Exact bytes this case occupies in PG_CASES (JSON-escaped, UTF-8), plus a comma."""
+    return len(json.dumps(name, ensure_ascii=False).encode("utf-8", "replace")) + CASE_OVERHEAD
+
+
 TAIL_BYTES = 3000  # of pytest's own output echoed for diagnosis; the runner keeps only 6 KB anyway
 REPORT_ENV = "PG_PYTEST_REPORT"
 
@@ -51,19 +77,45 @@ REPORT_ENV = "PG_PYTEST_REPORT"
 
 
 class _Recorder:
+    """Keeps at most MAX_CASES node ids of at most MAX_NAME characters whose PG_CASES encoding fits OUT_CAP.
+    Anything beyond that is only counted (``dropped``), never recorded, and makes the report untrusted."""
+
     def __init__(self, path):
         self.path = path
         self.results = {}  # nodeid -> {"setup": outcome, "call": outcome, "teardown": outcome, "skip": bool}
+        self.out_bytes = 2
+        self.dropped = 0
         self.duplicates = set()
         self.collection_errors = []
+        self.collection_error_count = 0
+
+    def _entry(self, nodeid):
+        entry = self.results.get(nodeid)
+        if entry is not None:
+            return entry
+        size = _cost(nodeid)
+        if (
+            len(nodeid) > MAX_NAME
+            or len(self.results) >= MAX_CASES
+            or self.out_bytes + size > OUT_CAP
+        ):
+            self.dropped += 1
+            return None
+        self.out_bytes += size
+        entry = self.results[nodeid] = {}
+        return entry
 
     def pytest_collectreport(self, report):
         if report.failed:
-            lines = str(report.longrepr).strip().splitlines() or [""]
-            self.collection_errors.append(f"{str(report.nodeid)[:MAX_NAME]} ({lines[-1][:200]})")
+            self.collection_error_count += 1
+            if len(self.collection_errors) < MAX_ERRORS:
+                lines = str(report.longrepr).strip().splitlines() or [""]
+                self.collection_errors.append(f"{str(report.nodeid)[:200]} ({lines[-1][:200]})")
 
     def pytest_runtest_logreport(self, report):
-        entry = self.results.setdefault(report.nodeid, {})
+        entry = self._entry(report.nodeid)
+        if entry is None:
+            return
         if report.when in entry:
             self.duplicates.add(report.nodeid)
         entry[report.when] = report.outcome
@@ -77,10 +129,12 @@ class _Recorder:
             "cases": {nodeid: _status(entry) for nodeid, entry in self.results.items()},
             "duplicates": sorted(self.duplicates),
             "collection_errors": self.collection_errors,
+            "collection_error_count": self.collection_error_count,
+            "dropped": self.dropped,
         }
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(report, handle)
+            json.dump(report, handle, ensure_ascii=False, separators=(",", ":"))
         os.replace(tmp, self.path)
 
 
@@ -109,9 +163,32 @@ def pytest_configure(config):
 # --- supervisor half: runs outside pytest --------------------------------------------------------
 
 
+def _kill_tree(proc):
+    """Kill pytest and everything it started that is still in its tree. POSIX: pytest leads its own process
+    group, so one killpg removes every descendant (even after pytest itself exited), and only those.
+    Windows: ``taskkill /T`` removes the live descendants of exactly this pid; descendants orphaned after
+    pytest already exited cannot be found there, so on Windows only timeout/interrupt cleanup is guaranteed."""
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    else:
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            proc.kill()
+
+
 def _run_pytest(args, cwd, env, timeout):
     """(returncode or None on timeout, output tail). A reader thread drains the pipe so a chatty test
-    cannot block, and only the last TAIL_BYTES are kept."""
+    cannot block, and only the last TAIL_BYTES are kept. However this ends (normal exit, timeout, an
+    exception, SIGTERM or Ctrl-C turned into SystemExit/KeyboardInterrupt), the process tree is removed."""
     posix = os.name == "posix"
     proc = subprocess.Popen(
         args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -127,30 +204,125 @@ def _run_pytest(args, cwd, env, timeout):
     reader.start()
     timed_out = False
     try:
-        proc.wait(timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        if posix:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)  # pytest and anything it started
-            except ProcessLookupError:
-                pass
+        if posix and hasattr(os, "waitid"):
+            # Wait without reaping, so the pid (our process-group id) cannot be reused before the cleanup below.
+            deadline = time.monotonic() + timeout
+            while True:
+                done = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+                if done is not None and done.si_pid:
+                    break
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    break
+                time.sleep(0.05)
         else:
-            proc.kill()
+            try:
+                proc.wait(timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+    finally:
+        _kill_tree(proc)
         proc.wait()
-    reader.join(5)  # a grandchild that kept the pipe open must not hang the scorer
+        reader.join(5)  # a grandchild that kept the pipe open must not hang the scorer
     return (None if timed_out else proc.returncode), tail[0].decode("utf-8", "replace")
 
 
+def _no_duplicate_keys(pairs):
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("duplicate key in report")
+    return dict(pairs)
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validate(data):
+    """Why ``data`` is not a well-formed plugin report, or None. Independent of the plugin's own code."""
+    keys = {
+        "complete",
+        "exitstatus",
+        "cases",
+        "duplicates",
+        "collection_errors",
+        "collection_error_count",
+        "dropped",
+    }
+    if not isinstance(data, dict) or set(data) != keys:
+        return "report has the wrong shape"
+    if data["complete"] is not True or not _is_int(data["exitstatus"]):
+        return "report is not marked complete or has a bad exit status"
+    cases = data["cases"]
+    if not isinstance(cases, dict) or len(cases) > MAX_CASES:
+        return f"report cases are not an object of at most {MAX_CASES} entries"
+    total = 2
+    for name, status in cases.items():
+        if not isinstance(name, str) or not name or len(name) > MAX_NAME or status not in STATUSES:
+            return "report has a bad case name or status"
+        total += _cost(name)
+    if total > OUT_CAP:
+        return "report cases would not fit the runner's PG_CASES size cap"
+    dups = data["duplicates"]
+    if not isinstance(dups, list) or any(not isinstance(d, str) or d not in cases for d in dups):
+        return "report duplicates are malformed"
+    errors = data["collection_errors"]
+    if (
+        not isinstance(errors, list)
+        or len(errors) > MAX_ERRORS
+        or any(not isinstance(e, str) or len(e) > 500 for e in errors)
+    ):
+        return "report collection errors are malformed"
+    for key in ("collection_error_count", "dropped"):
+        if not _is_int(data[key]) or data[key] < 0:
+            return f"report {key} is malformed"
+    if data["collection_error_count"] < len(errors):
+        return "report collection error count is inconsistent"
+    return None
+
+
 def _load_report(path):
+    """(report, None) or (None, why). The file is untrusted: bounded read first, strict parse, then schema."""
     try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
+        with open(path, "rb") as handle:
+            raw = handle.read(REPORT_CAP + 1)
+    except OSError:
+        return None, "no complete report from the pytest plugin (crash before session finish)"
+    if len(raw) > REPORT_CAP:
+        return None, f"plugin report larger than {REPORT_CAP} bytes"
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
+    except (ValueError, RecursionError) as err:  # UnicodeDecodeError is a ValueError
+        return None, f"plugin report is not valid JSON ({type(err).__name__})"
+    why = _validate(data)
+    return (None, why) if why else (data, None)
+
+
+# The reporter is loaded from this file's own path (never by module name, so a repository file called
+# pg_pytest_score.py cannot stand in for it) and registered as a plugin object; only then is the
+# repository put first on sys.path, as it would be for `python -m pytest` run from the repository.
+_BOOTSTRAP = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("_pg_pytest_reporter", sys.argv[1])
+reporter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(reporter)
+import pytest
+sys.path.insert(0, sys.argv[2])
+sys.exit(pytest.main(sys.argv[3:], plugins=[reporter]))
+"""
+
+
+def _parse_timeout(text):
+    """Seconds as a plain decimal in (0, MAX_TIMEOUT], else None: no 'true', nan, inf, 1e9, signs or ''."""
+    if not text or not re.fullmatch(r"\d+(\.\d+)?", text):
         return None
-    if not isinstance(data, dict) or data.get("complete") is not True:
-        return None
-    return data
+    value = float(text)
+    return value if 0 < value <= MAX_TIMEOUT else None
+
+
+def _usage(message):
+    print(f"pg_pytest_score: {message}", file=sys.stderr)
+    return 2
 
 
 def supervise(argv, env=None):
@@ -158,14 +330,17 @@ def supervise(argv, env=None):
     repo = env.get("PG_REPO") or os.getcwd()
     cases_path = env.get("PG_CASES")
     if not cases_path:
-        print("pg_pytest_score: PG_CASES is not set", file=sys.stderr)
-        return 2
+        return _usage("PG_CASES is not set")
     timeout, noconftest, plugins, extra = 600.0, False, False, []
     args = list(argv)
     while args:
         arg = args.pop(0)
         if arg == "--timeout":
-            timeout = float(args.pop(0))
+            timeout = _parse_timeout(args.pop(0) if args else "")
+            if timeout is None:
+                return _usage(
+                    f"--timeout needs a plain number of seconds above 0 and at most {MAX_TIMEOUT:g}"
+                )
         elif arg == "--noconftest":
             noconftest = True
         elif arg == "--plugins":
@@ -174,71 +349,87 @@ def supervise(argv, env=None):
             extra = args
             break
         else:
-            print(f"pg_pytest_score: unknown option {arg!r}", file=sys.stderr)
-            return 2
+            return _usage(f"unknown option {arg!r}")
 
     with tempfile.TemporaryDirectory(prefix="pg_pytest_") as scratch:
         report_path = os.path.join(scratch, "report.json")
         empty_ini = os.path.join(scratch, "pytest.ini")
         open(empty_ini, "w").close()
-        here = os.path.dirname(os.path.abspath(__file__))
+        # Deterministic environment: ambient pytest options/plugins cannot reshape the run, and with
+        # PYTHONSAFEPATH (Python 3.11+) the repository is not on sys.path while the trusted code imports.
+        for name in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS"):
+            env.pop(name, None)
         env[REPORT_ENV] = report_path
-        env["PYTHONPATH"] = here + os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else here
-        if not plugins:
+        env["PYTHONSAFEPATH"] = "1"
+        if plugins:
+            env.pop("PYTEST_DISABLE_PLUGIN_AUTOLOAD", None)
+        else:
             env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = (
                 "1"  # installed third-party plugins cannot reshape the report
             )
         command = [
-            sys.executable, "-m", "pytest", "-c", empty_ini, "--rootdir", repo,
-            "-p", os.path.splitext(os.path.basename(__file__))[0], "-p", "no:cacheprovider",
-            "-q", "--no-header", "-rN",
+            sys.executable, "-c", _BOOTSTRAP, os.path.abspath(__file__), os.path.abspath(repo),
+            "-c", empty_ini, "--rootdir", repo, "--confcutdir", repo, "-p", "no:cacheprovider", "-q", "--no-header", "-rN",
         ]  # fmt: skip
         if noconftest:
             command.append("--noconftest")
         command += extra or ["."]
         code, tail = _run_pytest(command, repo, env, timeout)
-        report = _load_report(report_path)
+        report, why = _load_report(report_path)
+        scratch_survived = os.path.isdir(scratch)
 
     problems = []
+    if not scratch_survived:
+        problems.append(
+            "the scorer's scratch directory vanished while pytest ran (removed by another process)"
+        )
     if code is None:
-        problems.append(f"pytest timed out after {timeout}s and was killed")
+        problems.append(f"pytest timed out after {timeout:g}s and was killed")
     elif code < 0:
         problems.append(f"pytest was killed by signal {-code}")
     elif code not in (0, 1):
         problems.append(f"pytest exited with code {code} ({_EXIT_MEANING.get(code, 'unexpected')})")
     cases = []
+    write = False
     if report is None:
-        problems.append("no complete report from the pytest plugin (crash before session finish)")
+        problems.append(why)
     else:
+        write = True
         statuses = report["cases"]
-        if len(statuses) > MAX_CASES:
-            problems.append(f"more than {MAX_CASES} cases")
-            statuses = {}
-        if report["collection_errors"]:
-            problems.append(
-                "collection errors: {}".format(", ".join(report["collection_errors"][:10]))
-            )
+        if report["collection_error_count"]:
+            shown = ", ".join(report["collection_errors"][:10])
+            problems.append(f"collection errors ({report['collection_error_count']}): {shown}")
         duplicates = set(report["duplicates"])
         if duplicates:
             problems.append("duplicate test ids: {}".format(", ".join(sorted(duplicates)[:10])))
+        if report["dropped"]:
+            problems.append(
+                f"{report['dropped']} cases were dropped (too many, too long or over the size budget)"
+            )
         if not statuses:
             problems.append("no tests were collected")
-        too_long = [name for name in statuses if len(name) > MAX_NAME]
-        if too_long:
-            problems.append(f"{len(too_long)} test ids longer than {MAX_NAME} characters")
         for name, status in statuses.items():
-            if len(name) <= MAX_NAME:
-                cases.append({"name": name, "status": "error" if name in duplicates else status})
+            cases.append({"name": name, "status": "error" if name in duplicates else status})
         bad = any(c["status"] in ("failed", "error") for c in cases)
+        if code is not None and code >= 0 and report["exitstatus"] != code:
+            problems.append(
+                f"plugin recorded pytest exit status {report['exitstatus']} but the process exited {code}"
+            )
         if code == 0 and bad:
             problems.append("report has failing cases but pytest exited 0")
-        if code == 1 and not bad and not report["collection_errors"]:
+        if code == 1 and not bad and not report["collection_error_count"]:
             problems.append("pytest exited 1 but the report has no failing case")
-
-    if report is not None:
+        payload = json.dumps(cases, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(payload) > OUT_CAP or len(cases) > MAX_CASES:
+            problems.append(
+                f"case report would be {len(payload)} bytes / {len(cases)} cases, over the runner's cap"
+            )
+    if (
+        write and not problems
+    ):  # an untrusted run leaves no PG_CASES behind, only the diagnostics below
         tmp = cases_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(cases, handle)
+        with open(tmp, "wb") as handle:
+            handle.write(payload)
         os.replace(tmp, cases_path)  # atomic: the runner never sees a half-written report
     counts = {}
     for case in cases:
@@ -256,5 +447,24 @@ def supervise(argv, env=None):
 
 _EXIT_MEANING = {2: "interrupted", 3: "internal error", 4: "usage error", 5: "no tests collected"}
 
+
+def _terminate(signum, frame):
+    raise SystemExit(128 + signum)  # unwinds through the cleanup in _run_pytest
+
+
+def main():
+    for name in ("SIGTERM", "SIGINT", "SIGBREAK", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _terminate)
+    try:
+        return supervise(sys.argv[1:])
+    except Exception as err:  # noqa: BLE001 - a clean untrusted exit, never a bare traceback
+        print(
+            f"pg_pytest_score: UNTRUSTED REPORT: scorer failure: {type(err).__name__}: {str(err)[:300]}",
+            file=sys.stderr,
+        )
+        return 3
+
+
 if __name__ == "__main__":
-    sys.exit(supervise(sys.argv[1:]))
+    sys.exit(main())
