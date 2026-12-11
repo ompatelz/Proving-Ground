@@ -95,6 +95,7 @@ class Worker:
         self.agent_network = agent_network or os.environ.get("PG_AGENT_NETWORK")
         self.proxy_url = proxy_url or os.environ.get("PG_AGENT_PROXY_URL")
         self.scorer_image, self.scorer_timeout = scorer_image, scorer_timeout
+        self._image_ids: dict[str, tuple[str, float]] = {}
         self.shutdown = threading.Event()
         self._commit = code_commit()
         self._last_sweep = 0.0
@@ -226,6 +227,23 @@ class Worker:
             )
         return self._after_stop(claim, state, started)
 
+    def _image_id(self, image: str) -> str:
+        """Local image ID the scorer tag resolves to right now ('' if unknown): recorded so a moved
+        tag changes the effective scorer environment. Cached briefly to avoid one inspect per trial."""
+        cached = self._image_ids.get(image)
+        if cached is not None and time.monotonic() - cached[1] < 30:
+            return cached[0]
+        try:
+            found = subprocess.run(
+                ["docker", "image", "inspect", "--format", "{{.Id}}", image],
+                capture_output=True, text=True, check=False, timeout=30,
+            )  # fmt: skip
+            image_id = found.stdout.strip() if found.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            image_id = ""
+        self._image_ids[image] = (image_id, time.monotonic())
+        return image_id
+
     def _control_attempt(
         self,
         claim: dict[str, Any],
@@ -245,6 +263,34 @@ class Worker:
         if state["hb"] != "ok":
             return self._after_stop(claim, state, started)
         self._finish_bound(claim, plan, score, {}, started, None, f"control_{control}")
+
+    def _control_unbound(
+        self,
+        claim: dict[str, Any],
+        done: threading.Event,
+        task: Any,
+        control: str,
+        started: float,
+    ) -> None:
+        """Trusted control for an unbound suite: no agent container. ``gold`` submits the gold
+        replacements stored at import, ``empty`` submits nothing; both go through the normal scorer."""
+        stop, state = threading.Event(), {"hb": "ok"}
+        self._heartbeat(claim, done, stop, state)
+        reps: list[list[str]] = []
+        if control == "gold":
+            with self.pool.connection() as conn:
+                row = conn.execute(
+                    "SELECT replacements FROM suite_control_gold g JOIN runs r ON"
+                    " (r.suite_id, r.suite_version) = (g.suite_id, g.version)"
+                    " WHERE r.run_id=%s AND g.task_id=%s",
+                    (claim["run_id"], task.task_id),
+                ).fetchone()
+            if row is None:
+                return self._finish(
+                    claim, "scorer_error", None, "no gold stored for this task", [], {}, started
+                )
+            reps = row["replacements"]
+        self._score_unbound(claim, task, reps, {}, state, started, None)
 
     def _apply_diff(
         self,
@@ -396,6 +442,8 @@ class Worker:
         )
         if plan is not None and control:
             return self._control_attempt(claim, done, plan, control, started)
+        if control:
+            return self._control_unbound(claim, done, task, control, started)
         with self.pool.connection() as conn:
             token = budget.issue_credential(
                 conn, claim["trial_id"], claim["attempt_no"], claim["timeout_s"] + 60
@@ -586,6 +634,21 @@ class Worker:
                 evidence,
             )  # fmt: skip
         assert task is not None
+        self._score_unbound(claim, task, reps, artifacts, state, started, ledger, secrets, evidence)
+
+    def _score_unbound(
+        self,
+        claim: dict[str, Any],
+        task: Any,
+        reps: list[list[str]],
+        artifacts: dict[str, bytes],
+        state: dict[str, str],
+        started: float,
+        ledger: dict[str, int] | None,
+        secrets: tuple[str, ...] = (),
+        evidence: dict[str, Any] | None = None,
+    ) -> None:
+        spec = claim["spec"]
         # Fresh trusted container; the agent sandbox is already gone (--rm) and shared nothing.
         scorer = DockerScorer(self.scorer_image, int(spec["budgets"]["score_timeout_s"]))
         score = scorer.score(task, Submission(tuple((p, c) for p, c in reps)))
@@ -654,6 +717,7 @@ class Worker:
             "attempt_no": claim["attempt_no"],
             "worker_id": self.worker_id,
             "scorer_image": self.scorer_image,
+            "scorer_image_id": self._image_id(self.scorer_image),
             "declared_scorer_version": claim["spec"]["scorer_version"],
             "scorer_runner_hash": RUNNER_HASH,
             "scorer_outcome": score,
@@ -670,6 +734,7 @@ class Worker:
             provenance |= extra
             provenance["scorer_image"] = extra["task_image"]
             provenance["scorer_runner_hash"] = bound_exec.RUNNER_HASH
+            provenance["scorer_image_id"] = ""  # bound images are digest-pinned
         with self.pool.connection() as conn:
             leases.complete(
                 conn,

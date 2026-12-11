@@ -268,6 +268,7 @@ def record_controls(conn: Conn, body: dict[str, Any], who: str) -> dict[str, Any
     if n is None:
         raise KeyError("suite")
     out: dict[str, Any] = {"schema_version": 1, "suite_id": suite_id, "version": version}
+    envs: dict[str, dict[str, str] | None] = {}
     for kind, key, want in (("gold", "gold_run_id", True), ("empty", "empty_run_id", False)):
         run = conn.execute(
             "SELECT r.run_id, r.suite_id, r.suite_version, a.adapter, a.config FROM runs r"
@@ -285,12 +286,19 @@ def record_controls(conn: Conn, body: dict[str, Any], who: str) -> dict[str, Any
         ).fetchall()
         tasks = {r["task_id"] for r in rows}
         valid = [r for r in rows if r["status"] == "completed"]
+        env = run_environment(conn, run["run_id"])
+        envs[kind] = env
         ok = (
             len(tasks) == n["task_count"]
             and len(valid) == len(rows)
             and all(r["resolved"] is want for r in rows)
+            and env is not None
         )
+        if kind == "empty" and ok and envs["gold"] != env:
+            ok = False  # gold and empty must have been scored in the same effective environment
         detail = {
+            "environment": env,
+            "env_hash": fingerprint(env) if env else None,
             "tasks": len(tasks),
             "expected_tasks": n["task_count"],
             "resolved": sum(1 for r in rows if r["resolved"]),
@@ -319,22 +327,94 @@ def controls_state(conn: Conn, suite_id: str, version: str) -> dict[str, Any]:
     the API and take their submission from the hidden gold patch or an empty patch, so the role is
     proven by construction rather than claimed by a writer."""
     rows = conn.execute(
-        "SELECT kind, run_id, detail FROM suite_controls WHERE suite_id=%s AND version=%s AND passed"
+        "SELECT kind, run_id, passed, detail FROM suite_controls WHERE suite_id=%s AND version=%s"
         " ORDER BY attempt_id DESC",
         (suite_id, version),
     ).fetchall()
+    policy = controls_policy(conn, suite_id, version)
+    seen: set[str] = set()
     latest: dict[str, str] = {}
-    verified: dict[str, str] = {}
+    by_env: dict[str, dict[str, dict[str, Any]]] = {}  # env_hash -> kind -> newest attempt there
     for r in rows:
-        latest.setdefault(r["kind"], r["run_id"])
-        if r["detail"].get("agent_adapter") == CONTROL_ADAPTER[r["kind"]]:
-            verified.setdefault(r["kind"], r["run_id"])
+        eh = r["detail"].get("env_hash")
+        if eh:  # legacy attempts without an environment can never verify
+            by_env.setdefault(eh, {}).setdefault(r["kind"], r)
+        if r["kind"] in seen:
+            continue  # attested view: newest attempt per kind
+        seen.add(r["kind"])
+        if r["passed"]:
+            latest[r["kind"]] = r["run_id"]
+    # Verified is per effective scorer environment: within one environment the newest attempt per
+    # kind decides (a later failing generation revokes it); a pass in another environment never
+    # authorises this one.
+    envs: list[dict[str, Any]] = []
+    for eh, kinds in by_env.items():
+        if set(kinds) == {"gold", "empty"} and all(
+            k["passed"] and k["detail"].get("agent_adapter") == CONTROL_ADAPTER[kind]
+            for kind, k in kinds.items()
+        ):
+            envs.append(
+                {
+                    "env_hash": eh,
+                    "gold_run_id": kinds["gold"]["run_id"],
+                    "empty_run_id": kinds["empty"]["run_id"],
+                    "environment": kinds["gold"]["detail"]["environment"],
+                }
+            )
+    verified = {"gold": envs[0]["gold_run_id"], "empty": envs[0]["empty_run_id"]} if envs else {}
     return {
+        "controls_policy": policy,
         "controls_attested": set(latest) == {"gold", "empty"},
-        "controls_verified": set(verified) == {"gold", "empty"},
+        # a waived suite has no trusted gold, so nothing can verify it
+        "controls_verified": policy == "required" and bool(envs),
         "controls_evidence": latest,
         "controls_verified_evidence": verified,
+        "controls_environments": envs if policy == "required" else [],
     }
+
+
+def verified_pairs(conn: Conn, suite_id: str, version: str) -> set[tuple[str, str]]:
+    """(task_hash, environment) pairs a verified control generation covers."""
+    state = controls_state(conn, suite_id, version)
+    return {(t, e) for env in state["controls_environments"] for t, e in env["environment"].items()}
+
+
+def trial_environment(prov: dict[str, Any] | None) -> str | None:
+    """Effective scorer identity a result row was scored under: image, resolved image id, runner."""
+    if not prov or not prov.get("scorer_image"):
+        return None
+    return (
+        f"{prov['scorer_image']}|{prov.get('scorer_image_id', '')}|{prov.get('scorer_runner_hash')}"
+    )
+
+
+def run_environment(conn: Conn, run_id: str) -> dict[str, str] | None:
+    """task_hash -> effective scorer environment actually observed for the run's completed trials.
+    None when a task was scored in more than one environment or nothing was observed."""
+    out: dict[str, str] = {}
+    for r in conn.execute(
+        "SELECT t.task_hash, r.provenance FROM trials t JOIN results r USING (trial_id)"
+        " WHERE t.run_id=%s AND t.status='completed'",
+        (run_id,),
+    ).fetchall():
+        env = trial_environment(r["provenance"])
+        if env is None or out.setdefault(r["task_hash"], env) != env:
+            return None
+    return out or None
+
+
+def controls_policy(conn: Conn, suite_id: str, version: str) -> str:
+    """'required' for bound suites and unbound imports that kept the default; 'waived' for an
+    explicit waiver and for suites imported before the policy existed."""
+    if conn.execute(
+        "SELECT 1 FROM bound_suites WHERE suite_id=%s AND version=%s", (suite_id, version)
+    ).fetchone():
+        return "required"
+    row = conn.execute(
+        "SELECT policy FROM suite_control_policy WHERE suite_id=%s AND version=%s",
+        (suite_id, version),
+    ).fetchone()
+    return str(row["policy"]) if row else "waived"
 
 
 def _control_agent(conn: Conn, kind: str) -> str:
@@ -365,18 +445,31 @@ def _control_agent(conn: Conn, kind: str) -> str:
     return agent_id
 
 
-def start_control_runs(conn: Conn, suite_id: str, version: str) -> dict[str, Any]:
-    """Create (idempotently) the gold and empty control runs for a bound suite version."""
+def start_control_runs(
+    conn: Conn, suite_id: str, version: str, generation: str = "1"
+) -> dict[str, Any]:
+    """Create (idempotently) the gold and empty control runs for a suite whose policy is required."""
     if not conn.execute(
-        "SELECT 1 FROM bound_suites WHERE suite_id=%s AND version=%s", (suite_id, version)
+        "SELECT 1 FROM suites WHERE suite_id=%s AND version=%s", (suite_id, version)
     ).fetchone():
-        raise KeyError("bound suite")
-    out: dict[str, Any] = {"schema_version": 1, "suite_id": suite_id, "version": version}
+        raise KeyError("suite")
+    if controls_policy(conn, suite_id, version) != "required":
+        raise Conflict(f"{suite_id}@{version} has controls_policy 'waived': no trusted gold to run")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", generation):
+        raise RegistryError("generation must match [A-Za-z0-9._-]{1,32}")
+    out: dict[str, Any] = {
+        "schema_version": 1,
+        "suite_id": suite_id,
+        "version": version,
+        "generation": generation,
+    }
     for kind in ("gold", "empty"):
+        # Same generation = same runs (idempotent retries); a new generation after an environment
+        # change creates fresh runs and never rewrites earlier evidence.
         run = create_run(
             conn,
             {
-                "client_request_id": f"control-{kind}-{fingerprint([suite_id, version])[:24]}",
+                "client_request_id": f"control-{kind}-{fingerprint([suite_id, version, generation])[:24]}",
                 "agent": {"agent_id": _control_agent(conn, kind)},
                 "suite": {"suite_id": suite_id, "version": version},
                 "seeds": [0],

@@ -167,8 +167,42 @@ run using server-created agents (adapter `control_gold` / `control_empty`, which
 cannot register): gold submits the hidden gold patch, empty submits nothing, both are scored by the
 same path with no agent container. `POST /v1/suites/controls` records an append-only attempt;
 `controls_verified` is true only when the latest passing attempts used those control adapters, while
-`controls_attested` also covers writer-chosen runs. A bound suite refuses runs from any other agent
-(409) until controls are verified.
+`controls_attested` also covers writer-chosen runs. Only the newest attempt per kind counts, so a
+later failing attempt revokes verification. A suite whose `controls_policy` is `required` refuses
+runs from any other agent (409) until controls are verified.
+
+**Controls policy for unbound suites (F5).** `POST /v1/suites/import` takes an optional
+`controls_policy`: `required` (the default when omitted) or `waived`. `required` must carry
+`controls: {"gold": {task_id: [[path, content], ...]}}` for every task (full-file replacements on
+writable paths; validated at import, stored write-once, never returned by read models). The same
+`controls/run` endpoint then runs the server-created `control_gold` agent (submits the stored gold)
+and `control_empty` agent (submits nothing) through the normal fresh-container scorer, and
+`POST /v1/suites/controls` verifies them exactly as for bound suites. `waived` is an explicit,
+immutable writer choice kept for backward compatibility: such a suite (and every suite imported
+before migration 0040) reports `controls_policy: waived`, cannot start control runs and can never be
+`controls_verified`; a writer pointing `POST /v1/suites/controls` at ordinary mock runs is
+"attested" only. Re-importing a version with a different policy or gold is a 409.
+
+**Controls are bound to the scorer environment.** Each control attempt records, per task hash, the
+scorer identity that actually scored it (image, resolved image ID, runner hash). A run pair verifies
+only if gold and empty were scored in the same environment; `controls_verified` is evidence per
+environment (`controls_environments`), and within an environment the newest attempt per kind decides
+(a later failing generation revokes it). Comparison and gate eligibility is checked against the
+environment that scored every completed trial of the compared runs, so a pass for runner A / image A
+never authorises metrics produced under runner B / image B (409 at comparison creation, pass withheld
+at gate time). Run creation cannot know the environment yet and only needs some verified environment.
+After an environment change request fresh controls with
+`POST /v1/suites/{id}/controls/run?version=&generation=<id>`: the same generation is idempotent,
+a new one creates new runs and never rewrites history. Attempts recorded before this change carry no
+environment and therefore request a fresh generation.
+Claims fail closed: `POST /v1/comparisons` returns 409 when a `required` suite lacks verified
+controls, comparison and gate responses carry `controls: {verified, waived, suites}`, and a gate
+`pass` is withheld (`inconclusive`, with a reason) whenever the compared suites are not verified,
+evaluated at read time so later verification or revocation is honored. The synthetic `demo` and the
+action smoke import with `required` and run the real controls first; the fixture default
+(`synthetic_suite.import_body`) is `waived`. Limits: the gold is writer-supplied (as for bound
+suites), so verified controls show the scorer separates the supplied gold from an empty submission,
+not that the gold is a correct fix.
 
 **Flakiness.** `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` and p50/p95
 latency; trial detail carries `analysis_tags` (status-derived; traces have no tool events yet).

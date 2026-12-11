@@ -34,7 +34,8 @@ def demo(api: str, token: str, out: Path | None, timeout_s: float, fresh: bool) 
             r.raise_for_status()
             return r.json()  # type: ignore[no-any-return]
 
-        post("/v1/suites/import", syn.import_body())
+        post("/v1/suites/import", syn.import_body(controls_policy="required"))
+        syn.run_trusted_controls(http, timeout_s=timeout_s)  # real gold/empty runs, not flags
         base = {"image": "python:3.12-slim", "model": syn.MODEL, "source_revision": "synthetic"}
         agents = {
             "mock-gold": post(
