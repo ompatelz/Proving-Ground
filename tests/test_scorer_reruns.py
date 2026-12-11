@@ -9,9 +9,10 @@ from platform_helpers import BASE_AGENT, run_server
 from test_api import R, W
 from test_worker import drain
 
+from proving_ground import leases, sandbox, worker
 from proving_ground import synthetic_suite as syn
-from proving_ground import worker
 from proving_ground.api import create_app
+from proving_ground.contracts import fingerprint
 from proving_ground.scorer import DockerScorer
 
 pytestmark = requires_platform
@@ -72,7 +73,7 @@ def test_reruns_are_off_by_default_and_deterministic_scorer_is_not_flaky(api, po
     drain(pool, seconds=240)
     rr = _flaky(api, on.json()["run_id"])
     assert rr["configured"] == 2 and rr["trials_rerun"] == 4 and rr["observations"] == 8
-    assert rr["flaky_trials"] == 0
+    assert rr["flaky_trials"] == 0 and rr["stable_trials"] == 4 and rr["incomplete_trials"] == 0
 
 
 @pytest.mark.docker
@@ -99,3 +100,118 @@ def test_intermittent_scorer_is_flagged_without_changing_the_first_result(api, p
     with pool.connection() as c:  # append-only: observations cannot be rewritten
         with pytest.raises(Exception, match="immutable|forbid|append"):
             c.execute("UPDATE scorer_reruns SET resolved=true")
+
+
+@pytest.mark.docker
+def test_moved_scorer_environment_is_not_comparable_so_no_false_flake(api, pool, monkeypatch):
+    class Differs(DockerScorer):
+        def score(self, task, submission):
+            score = super().score(task, submission)
+            return dataclasses.replace(score, resolved=False)  # every rerun disagrees
+
+    original = worker.Worker._image_id
+
+    def moved(self, image, fresh=False):
+        return "sha256:moved-tag" if fresh else original(self, image, fresh)
+
+    calls = {"n": 0}
+
+    class FirstOnlyReal(Differs):
+        def score(self, task, submission):
+            calls["n"] += 1
+            return (
+                DockerScorer.score(self, task, submission)
+                if calls["n"] % 2
+                else super().score(task, submission)
+            )
+
+    monkeypatch.setattr(worker, "DockerScorer", FirstOnlyReal)
+    monkeypatch.setattr(worker.Worker, "_image_id", moved)
+    run = _start(api, 1, "moved").json()
+    drain(pool, seconds=240)
+    rr = _flaky(api, run["run_id"])
+    assert rr["flaky_trials"] == 0 and rr["not_comparable_trials"] == 4 and rr["stable_trials"] == 0
+
+
+@pytest.mark.docker
+def test_missing_observations_are_incomplete_not_stable(api, pool, monkeypatch):
+    original = worker.Worker._rescore
+
+    def truncated(self, *a, **k):
+        return original(self, *a, **k)[:1]  # as if the second rerun never ran
+
+    monkeypatch.setattr(worker.Worker, "_rescore", truncated)
+    run = _start(api, 2, "short").json()
+    drain(pool, seconds=240)
+    rr = _flaky(api, run["run_id"])
+    assert rr["incomplete_trials"] == 4 and rr["stable_trials"] == 0 and rr["observations"] == 4
+
+
+def test_rerun_case_names_are_redacted_but_identity_is_canonical():
+    secret = "pgtok-SECRET-123456"
+    cases = (sandbox_case(f"test_{secret}", "passed"),)
+    first = worker.Score("completed", True, "ok", cases)
+    again = worker.Score("completed", True, f"echo {secret}", cases)
+    obs = worker.Worker._rescore(
+        None,
+        {"spec": {"scorer_reruns": 1, "budgets": {"score_timeout_s": 30}}},
+        first,
+        lambda: again,
+        {"hb": "ok"},
+        (secret,),
+        lambda: "env",
+    )
+    assert secret not in str(obs) and obs[0]["redacted"] is True
+    assert obs[0]["cases_digest"] == fingerprint(sorted([(f"test_{secret}", "passed")]))
+    cancelled = worker.Worker._rescore(
+        None,
+        {"spec": {"scorer_reruns": 2, "budgets": {"score_timeout_s": 30}}},
+        first,
+        lambda: again,
+        {"hb": "cancel"},
+        (),
+        lambda: "env",
+    )
+    assert cancelled == []  # nothing recorded after a cancel or a lost lease
+
+
+def sandbox_case(name, status):
+    from proving_ground.scorer import CaseResult
+
+    return CaseResult(name, status)
+
+
+@pytest.mark.docker
+def test_fenced_attempt_leaves_no_observations_and_retry_cannot_inherit_them(
+    api, pool, monkeypatch
+):
+    real_complete, real_parse = leases.complete, sandbox.parse_submission
+    fenced = {"done": False}
+
+    def complete(conn, trial_id, attempt_no, *a, **k):
+        if attempt_no == 1 and not fenced["done"]:  # lease lost right after the reruns ran
+            fenced["done"] = trial_id
+            raise leases.Fenced("forced")
+        return real_complete(conn, trial_id, attempt_no, *a, **k)
+
+    def parse(line, marker, secrets):
+        if fenced["done"]:  # the retry fails before any scoring: agent_error
+            raise ValueError("forced early failure")
+        return real_parse(line, marker, secrets)
+
+    monkeypatch.setattr(leases, "complete", complete)
+    monkeypatch.setattr(sandbox, "parse_submission", parse)
+    _start(api, 2, "fence")
+    drain(pool, worker=worker.Worker(pool, poll_s=0.2, lease_s=3), seconds=300)
+    assert fenced["done"]
+    with pool.connection() as c:
+        assert (
+            c.execute(
+                "SELECT count(*) n FROM scorer_reruns WHERE trial_id=%s", (fenced["done"],)
+            ).fetchone()["n"]
+            == 0
+        )  # neither the fenced attempt nor its failed retry holds any observation
+        final = c.execute(
+            "SELECT status FROM results WHERE trial_id=%s", (fenced["done"],)
+        ).fetchone()
+    assert final["status"] == "agent_error"

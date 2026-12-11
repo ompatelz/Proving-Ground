@@ -214,13 +214,22 @@ from the data. The numbers are only as good as the declared assumptions; there i
 
 **Scorer reruns (F18).** `POST /v1/runs` accepts `scorer_reruns` (integer 0-3, default 0). When set,
 the worker scores each completed trial's frozen submission up to that many extra times in fresh
-containers and stores the observations append-only in `scorer_reruns`; the first score remains the
-authoritative result and nothing about it changes. A trial is flagged flaky when a rerun differs in
-outcome, resolution or per-case statuses. Reruns cost scorer wall time only (each bounded by the
-normal scorer timeout, stopped on cancel/shutdown; control runs and infra failures are not rerun) and
-no provider spend. `GET /v1/runs/{id}/flakiness` returns a `scorer_reruns` block (configured,
-trials_rerun, observations, flaky_trials, flaky list). Flakiness detected this way is evidence about
-the scorer, not a correction applied to metrics. A hostile submission can still make every pass agree.
+containers. The observations are returned to the caller and written append-only to `scorer_reruns`
+in the same transaction as the authoritative result under the lease fence, so a fenced, cancelled or
+retried attempt leaves none and can inherit none. The first score stays authoritative and is never
+changed. Each observation records its outcome, resolution, redacted case list plus the digest of the
+unredacted canonical (name, status) set, a `redacted` flag, and the scorer environment (image, resolved
+image id, runner hash) at scoring time. Wall time: all reruns of a trial share one extra
+`score_timeout_s` (so scorer wall time is at most twice the normal budget plus container start);
+control runs and infra failures are not rerun, and no provider spend is involved.
+`GET /v1/runs/{id}/flakiness` returns a `scorer_reruns` block. A trial is `flaky` only if a rerun in
+the same environment and with the same normal outcome differs from the first result in resolution or
+case set; reruns in another environment (moved tag, new runner) or ending in infra/scorer errors make
+the trial `not_comparable`, fewer observations than configured make it `incomplete`; neither is ever
+counted as `stable`. This is evidence about the scorer, not a correction to metrics; a hostile
+submission can still make every pass agree. The first score's environment is read from its
+provenance when it is recorded, so a tag moved between the first score and its completion is not
+detectable.
 
 **Flakiness.** `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` and p50/p95
 latency; trial detail carries `analysis_tags` (status-derived; traces have no tool events yet).

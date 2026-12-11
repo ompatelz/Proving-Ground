@@ -459,41 +459,90 @@ def check_gate(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _scorer_reruns(conn: Conn, run_id: str) -> dict[str, Any]:
-    """Scorer flakiness from the optional reruns: a trial is flaky when any rerun differs from its
-    authoritative first result in outcome, resolution or per-case statuses."""
-    configured = run_view(conn, run_id)["spec"].get("scorer_reruns", 0)
-    rows = conn.execute(
-        "SELECT t.trial_id, t.task_id, r.resolved AS first_resolved, r.cases AS first_cases,"
-        " s.rerun_no, s.outcome, s.resolved, s.cases FROM scorer_reruns s"
-        " JOIN trials t USING (trial_id) JOIN results r USING (trial_id)"
-        " WHERE t.run_id=%s ORDER BY t.task_id, t.trial_id, s.rerun_no",
+    """Scorer flakiness from the optional reruns, judged against the authoritative first result.
+
+    A trial is *flaky* only when a rerun scored in the same effective scorer environment and
+    completed normally, yet differs from the first result in outcome, resolution or canonical case
+    set. Reruns in another environment (moved tag, new runner) or that hit infrastructure errors are
+    *not comparable*; fewer observations than configured is *incomplete*. Neither counts as stable."""
+    from proving_ground.binding import trial_environment
+
+    configured = int(run_view(conn, run_id)["spec"].get("scorer_reruns", 0))
+    trials = {
+        r["trial_id"]: r
+        for r in conn.execute(
+            "SELECT t.trial_id, t.task_id, r.resolved, r.cases, r.provenance FROM trials t"
+            " JOIN results r USING (trial_id) WHERE t.run_id=%s AND t.status='completed'",
+            (run_id,),
+        ).fetchall()
+    }
+    obs: dict[str, list[dict[str, Any]]] = {}
+    for o in conn.execute(
+        "SELECT s.trial_id, s.rerun_no, s.outcome, s.resolved, s.cases_digest, s.environment"
+        " FROM scorer_reruns s JOIN trials t USING (trial_id) WHERE t.run_id=%s"
+        " ORDER BY s.trial_id, s.rerun_no",
         (run_id,),
-    ).fetchall()
-    trials: dict[str, dict[str, Any]] = {}
-    for r in rows:
-        first = sorted((c["name"], c["status"]) for c in r["first_cases"])
-        t = trials.setdefault(
-            r["trial_id"],
-            {"trial_id": r["trial_id"], "task_id": r["task_id"], "first_resolved": r["first_resolved"],
-             "reruns": [], "flaky": False},
-        )  # fmt: skip
-        differs = (
-            r["resolved"] != r["first_resolved"]
-            or r["outcome"] not in ("completed", "scorer_timeout")
-            or sorted((n, s) for n, s in r["cases"]) != first
-        )
-        t["flaky"] = t["flaky"] or differs
-        t["reruns"].append(
-            {"rerun_no": r["rerun_no"], "outcome": r["outcome"], "resolved": r["resolved"]}
-        )
-    flaky = [t for t in trials.values() if t["flaky"]]
+    ).fetchall():
+        obs.setdefault(o["trial_id"], []).append(o)
+    counts = {"stable": 0, "flaky": 0, "incomplete": 0, "not_comparable": 0}
+    flaky: list[dict[str, Any]] = []
+    for tid, rows in obs.items():
+        first = trials.get(tid)
+        if first is None:
+            continue
+        prov = first["provenance"] or {}
+        first_digest = fingerprint(sorted((c["name"], c["status"]) for c in first["cases"]))
+        first_env = trial_environment(prov)
+        comparable = [
+            o
+            for o in rows
+            if o["environment"] == first_env and o["outcome"] == prov.get("scorer_outcome")
+        ]
+        diff = [
+            o for o in comparable if o["resolved"] != first["resolved"] or o["cases_digest"] != first_digest
+        ]  # fmt: skip
+        if diff:
+            state = "flaky"
+        elif len(comparable) < len(rows):
+            state = "not_comparable"
+        elif len(rows) < configured:
+            state = "incomplete"
+        else:
+            state = "stable"
+        counts[state] += 1
+        if state == "flaky":
+            flaky.append(
+                {
+                    "trial_id": tid,
+                    "task_id": first["task_id"],
+                    "first_resolved": first["resolved"],
+                    "reruns": [
+                        {
+                            "rerun_no": o["rerun_no"],
+                            "outcome": o["outcome"],
+                            "resolved": o["resolved"],
+                        }
+                        for o in rows
+                    ],
+                }
+            )
+    counts["incomplete"] += (
+        sum(1 for t, r in trials.items() if t not in obs and (r["provenance"] or {}).get("scorer_outcome") in ("completed", "scorer_timeout"))
+        if configured
+        else 0
+    )  # fmt: skip
     return {
         "configured": configured,
-        "trials_rerun": len(trials),
-        "observations": len(rows),
-        "flaky_trials": len(flaky),
+        "trials_rerun": len(obs),
+        "observations": sum(len(v) for v in obs.values()),
+        "stable_trials": counts["stable"],
+        "flaky_trials": counts["flaky"],
+        "incomplete_trials": counts["incomplete"],
+        "not_comparable_trials": counts["not_comparable"],
         "flaky": flaky[:50],
-        "note": "extra scoring passes of the same submission; the first result stays authoritative",
+        "note": "extra scoring passes of the same submission; the first result stays authoritative."
+        " Only same-environment, normally completed reruns can show flakiness; incomplete or"
+        " not-comparable trials are never reported as stable.",
     }
 
 
