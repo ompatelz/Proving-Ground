@@ -548,7 +548,9 @@ class Worker:
                 claim, "cancelled", None, "run cancelled", [], artifacts, started, ledger
             )
         if run.outcome == "launch_failed":
-            return self._infra(claim, "docker could not launch the agent sandbox")
+            # keep docker's own (redacted) message: without it a launch failure is undiagnosable
+            why = " ".join(log.decode("utf-8", "replace").split())[-300:]
+            return self._infra(claim, "docker could not launch the agent sandbox: " + why)
         if run.outcome == "timeout":
             return self._finish(
                 claim,
