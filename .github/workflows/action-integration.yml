@@ -124,6 +124,10 @@ jobs:
       - name: Opt-in live endpoint checks
         run: uv run pytest tests/live/test_live.py -q
         timeout-minutes: 8
+      - name: Service logs on failure (tokens are masked by the runner)
+        if: failure()
+        run: |
+          for f in worker api; do echo "::group::$f.log"; tail -n 80 "$RUNNER_TEMP/pg/$f.log" || true; echo "::endgroup::"; done
       - name: Logs must not contain the tokens
         if: always()
         run: |
