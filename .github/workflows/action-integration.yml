@@ -128,6 +128,9 @@ jobs:
         if: failure()
         run: |
           for f in worker api; do echo "::group::$f.log"; tail -n 80 "$RUNNER_TEMP/pg/$f.log" || true; echo "::endgroup::"; done
+          echo "::group::attempts and results"
+          docker exec "$(docker ps -q --filter ancestor=postgres:17-alpine | head -1)" psql -U pg -d postgres -c             "SELECT t.status, a.status AS attempt, left(a.detail, 400) AS attempt_detail, left(r.detail, 400) AS result_detail FROM trials t LEFT JOIN attempts a USING (trial_id) LEFT JOIN results r USING (trial_id) LIMIT 30" || true
+          echo "::endgroup::"
       - name: Logs must not contain the tokens
         if: always()
         run: |
