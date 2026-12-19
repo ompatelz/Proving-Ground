@@ -63,11 +63,8 @@ def newcombe_paired(
     confidence: float = 0.95,
     continuity: bool = False,
 ) -> tuple[float, float, float]:
-    (
-        """Newcombe (1998) method 10 (continuity=True: method 11): (difference cand-base, lower,
+    """Newcombe (1998) method 10 (continuity=True: method 11): (difference cand-base, lower,
     upper) for paired proportions."""
-        ""
-    )
     n = both + base_only + cand_only + neither
     if min(both, base_only, cand_only, neither) < 0 or n == 0:
         raise ValueError("need non-negative counts with n > 0")
