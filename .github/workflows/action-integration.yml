@@ -37,7 +37,12 @@ jobs:
         with:
           version: '0.9.18'
       - run: uv sync --locked --python 3.12
-      - run: docker pull python:3.12-slim
+      - name: Pull the agent image and pin it by the digest actually pulled
+        # The tag moves; sandboxes run with --pull=never, so a hard-coded digest eventually
+        # points at an image the runner does not have. Still digest-pinned, resolved at run time.
+        run: |
+          docker pull python:3.12-slim
+          echo "PG_SEED_IMAGE=$(docker image inspect python:3.12-slim --format '{{index .RepoDigests 0}}')" >> "$GITHUB_ENV"
       - name: Generate throwaway tokens
         run: |
           for name in PG_API_TOKEN PG_READ_TOKEN; do
@@ -124,6 +129,13 @@ jobs:
       - name: Opt-in live endpoint checks
         run: uv run pytest tests/live/test_live.py -q
         timeout-minutes: 8
+      - name: Service logs on failure (tokens are masked by the runner)
+        if: failure()
+        run: |
+          for f in worker api; do echo "::group::$f.log"; tail -n 80 "$RUNNER_TEMP/pg/$f.log" || true; echo "::endgroup::"; done
+          echo "::group::attempts and results"
+          docker exec "$(docker ps -q --filter ancestor=postgres:17-alpine | head -1)" psql -U pg -d postgres -c             "SELECT t.status, a.status AS attempt, left(a.detail, 400) AS attempt_detail, left(r.detail, 400) AS result_detail FROM trials t LEFT JOIN attempts a USING (trial_id) LEFT JOIN results r USING (trial_id) LIMIT 30" || true
+          echo "::endgroup::"
       - name: Logs must not contain the tokens
         if: always()
         run: |
