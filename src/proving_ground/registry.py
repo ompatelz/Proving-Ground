@@ -345,6 +345,7 @@ def create_run(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         "concurrency",
         "max_attempts",
         "limits",
+        "scorer_reruns",
         "schema_version",
     }
     required = {
@@ -407,6 +408,7 @@ def create_run(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         raise RegistryError("limits.memory_mb and limits.pids must be whole numbers")
     budgets = {k: _number(raw_budgets, k, *d) for k, d in BUDGET_KEYS.items()}
     max_attempts = _int(body, "max_attempts", 3, 1, 10)
+    scorer_reruns = _int(body, "scorer_reruns", 0, 0, 3)  # extra scoring passes per trial, bounded
     concurrency = _int(body, "concurrency", 2, 1, 64)
     suite_ref = body["suite"]
     if not isinstance(suite_ref, dict) or not {"suite_id", "version"} <= set(suite_ref) <= {
@@ -452,6 +454,8 @@ def create_run(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         "scorer_version": body["scorer_version"],
         "analysis_version": body["analysis_version"],
     }
+    if scorer_reruns:  # only when asked, so existing run definitions keep their hash
+        definition["scorer_reruns"] = scorer_reruns
     definition_hash = fingerprint(definition)
     if reuse:
         for cand in conn.execute(
@@ -473,6 +477,8 @@ def create_run(conn: Conn, body: dict[str, Any]) -> dict[str, Any]:
         "scorer_version": body["scorer_version"],
         "analysis_version": body["analysis_version"],
     }
+    if scorer_reruns:
+        spec["scorer_reruns"] = scorer_reruns
     agent_row = agent_view(conn, agent_id)
     label = body.get("label") or f"{agent_row['name']}@{agent_row['version']}"
     conn.execute(

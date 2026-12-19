@@ -228,6 +228,8 @@ def _check_cutoff(conn: Conn, policy: PrunePolicy) -> None:
 def _candidates(conn: Conn, policy: PrunePolicy, lock: bool) -> tuple[list[dict[str, Any]], bool]:
     """Oldest-first, per kind, each an index range scan of at most limit+1 rows."""
     merged: list[dict[str, Any]] = []
+    if lock:  # the scan below may lock up to 2*(limit+1) rows; only the chosen ones are kept locked
+        conn.execute("SAVEPOINT pg_prune_scan")
     for kind in sorted(policy.kinds):
         sql = (
             "SELECT trial_id, attempt_no, kind, size, sha256, created_at, run_id FROM artifacts"
@@ -243,7 +245,32 @@ def _candidates(conn: Conn, policy: PrunePolicy, lock: bool) -> tuple[list[dict[
             sql += " FOR UPDATE SKIP LOCKED"
         merged += conn.execute(sql, params).fetchall()
     merged.sort(key=lambda r: (r["created_at"], r["trial_id"], r["attempt_no"], r["kind"]))
-    return merged[: policy.limit], len(merged) > policy.limit
+    chosen, more = merged[: policy.limit], len(merged) > policy.limit
+    if lock:
+        # Holding every scanned row until commit hid eligible artifacts from concurrent pruners
+        # (SKIP LOCKED) and left them unpruned after a bounded number of rounds. Rolling back to the
+        # savepoint releases those locks; re-lock exactly what will be pruned (a row a peer took in
+        # between is skipped, never waited for).
+        conn.execute("ROLLBACK TO SAVEPOINT pg_prune_scan")
+        conn.execute("RELEASE SAVEPOINT pg_prune_scan")
+        if chosen:
+            got = {
+                (r["trial_id"], r["attempt_no"], r["kind"])
+                for r in conn.execute(
+                    "SELECT a.trial_id, a.attempt_no, a.kind FROM artifacts a"
+                    " JOIN unnest(%s::text[], %s::int[], %s::text[]) AS c(t, n, k)"
+                    " ON a.trial_id=c.t AND a.attempt_no=c.n AND a.kind=c.k"
+                    " WHERE a.state='stored' ORDER BY a.trial_id, a.attempt_no, a.kind"
+                    " FOR UPDATE OF a SKIP LOCKED",
+                    (
+                        [r["trial_id"] for r in chosen],
+                        [r["attempt_no"] for r in chosen],
+                        [r["kind"] for r in chosen],
+                    ),
+                ).fetchall()
+            }
+            chosen = [r for r in chosen if (r["trial_id"], r["attempt_no"], r["kind"]) in got]
+    return chosen, more
 
 
 def _digest(policy: PrunePolicy, rows: list[dict[str, Any]]) -> str:

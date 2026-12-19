@@ -523,3 +523,15 @@ def test_non_essential_kinds_leave_headroom_for_essential_evidence(pool):
         assert states["patch"] == "stored" and states["agent_k7"] == "quota_dropped"
         assert sum(v == "stored" for v in states.values()) == 8  # 7 logs (7/8 of 8000) + patch
         assert al.usage(c, trial_id=claim["trial_id"])["trial"]["bytes"] == 8000
+
+
+def test_prune_locks_only_the_rows_it_prunes(pool):
+    """A pruner used to hold up to 2*(limit+1) rows until commit, hiding eligible artifacts from
+    concurrent pruners (the 6-of-8 full-suite failure). Now it holds exactly what it will prune."""
+    cutoff = _seed_two_batches(pool, 4)
+    with pool.connection() as holder:
+        rows, _ = al._candidates(holder, al.PrunePolicy(cutoff, limit=2), lock=True)
+        assert len(rows) == 2
+        with pool.connection() as c:
+            seen, _ = al._candidates(c, al.PrunePolicy(cutoff, limit=8), lock=True)
+        assert len(seen) == 6  # the other six eligible artifacts are still available to a peer

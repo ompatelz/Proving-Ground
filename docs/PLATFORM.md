@@ -212,6 +212,23 @@ them and pins it in the stored check; responses label it with `mde.assumption_so
 that declares none leaves the MDE `unavailable` ("assumption_required"): nothing is guessed or derived
 from the data. The numbers are only as good as the declared assumptions; there is no pilot-derived default.
 
+**Scorer reruns (F18).** `POST /v1/runs` accepts `scorer_reruns` (integer 0-3, default 0). When set,
+the worker scores each completed trial's frozen submission up to that many extra times in fresh
+containers. The observations are returned to the caller and written append-only to `scorer_reruns`
+in the same transaction as the authoritative result under the lease fence, so a fenced, cancelled or
+retried attempt leaves none and can inherit none. The first score stays authoritative and is never
+changed. Each observation records its outcome, resolution, redacted case list plus the digest of the
+unredacted canonical (name, status) set, a `redacted` flag, and the scorer environment (image, resolved
+image id, runner hash) at scoring time. Wall time: all reruns of a trial share one extra
+`score_timeout_s` (so scorer wall time is at most twice the normal budget plus container start);
+control runs and infra failures are not rerun, and no provider spend is involved.
+`GET /v1/runs/{id}/flakiness` returns a `scorer_reruns` block. A trial is `flaky` only if a rerun in
+the same environment and with the same normal outcome differs from the first result in resolution or
+case set; reruns in another environment (moved tag, new runner) or ending in infra/scorer errors make
+the trial `not_comparable`, fewer observations than configured make it `incomplete`; neither is ever
+counted as `stable`. This is evidence about the scorer, not a correction to metrics; a hostile
+submission can still make every pass agree. The unbound scorer image is resolved to its immutable ID once, before the first score, and the first score and every rerun execute that ID (`docker run <id>`), so a tag that moves mid-trial neither changes what ran nor misreports it; provenance keeps the configured tag (`scorer_image`) and the executed ID (`scorer_image_id`, empty when nothing was scored). Bound images are digest-pinned.
+
 **Flakiness.** `GET /v1/runs/{id}/flakiness` returns `analysis.consistency_summary` and p50/p95
 latency; trial detail carries `analysis_tags` (status-derived; traces have no tool events yet).
 
