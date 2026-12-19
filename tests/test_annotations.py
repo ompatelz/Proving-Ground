@@ -408,3 +408,14 @@ def test_malformed_input_is_a_clean_4xx_and_changes_nothing(pool, api):
         assert 400 <= r.status_code < 500, (raw[:80], r.status_code, r.text[:200])
     assert _counts(pool) == before
     assert api.get("/healthz").status_code == 200  # the server survived all of it
+
+
+def test_list_endpoints_reject_out_of_range_paging(pool, api):
+    ro = _ro(api)
+    too_big = {"limit": 10**6}
+    for path in ("/v1/annotations", "/v1/annotations/labelsets", "/v1/annotations/calibrations"):
+        for params in ({"limit": 0}, too_big, {"offset": -1}, {"limit": "x"}):
+            assert ro.get(path, params=params).status_code == 422, (path, params)
+        # the annotation list requires a filter by design; the others do not
+        want = 422 if path == "/v1/annotations" else 200
+        assert ro.get(path).status_code == want

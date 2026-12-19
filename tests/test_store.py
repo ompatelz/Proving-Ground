@@ -147,3 +147,11 @@ def test_controls_cli_persists_run_evidence(tmp_path: Path) -> None:
     summary = store.summary(report["run_id"])
     assert summary["resolved"] == 1 and summary["unresolved"] == 2 and summary["attempts"] == 3
     assert store.load_task(report["run_id"], report["trials"][0]["trial_id"]) == task()
+
+
+def test_scorer_error_is_not_storable_and_leaves_trial_pending(store: RunStore) -> None:
+    # scorer_error only comes from image-bound scoring (PostgreSQL platform), never DockerScorer.
+    trial = _trial(store)
+    with pytest.raises(sqlite3.IntegrityError):
+        store.record_attempt("r1", trial, Score("scorer_error", None, "x"), "img", "rh")
+    assert store.summary("r1")["pending"] == 1 and store.summary("r1")["attempts"] == 0

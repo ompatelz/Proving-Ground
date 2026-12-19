@@ -57,3 +57,42 @@ def test_t_quantile_and_cluster_interval() -> None:
     vals = [float(i) for i in range(101)]
     lo, hi = expanded_percentile_interval(vals, 0.9, 20)
     assert lo < 5.0 and hi > 95.0  # tails pushed outward vs plain 5th/95th percentile
+
+
+def test_stats_input_validation_and_edges() -> None:
+    from proving_ground.analysis.stats import (
+        cluster_t_interval,
+        expanded_percentile_interval,
+        percentile_interval,
+        t_quantile,
+        wilson_cc,
+        z_two_sided,
+    )
+
+    for bad in (0.0, 1.0, -0.1):
+        with pytest.raises(ValueError):
+            z_two_sided(bad)
+    with pytest.raises(ValueError):
+        wilson_cc(3, 2)
+    assert wilson_cc(0, 0) == (0.0, 1.0)
+    lo, hi = wilson_cc(0, 10)
+    assert lo == 0.0 and 0 < hi < 1
+    assert wilson_cc(10, 10)[1] == 1.0
+    with pytest.raises(ValueError):
+        mcnemar_exact(-1, 2)
+    with pytest.raises(ValueError):
+        newcombe_paired(0, 0, 0, 0)
+    with pytest.raises(ValueError):
+        newcombe_paired(-1, 1, 1, 1)
+    with pytest.raises(ValueError):
+        quantile([], 0.5)
+    assert quantile([7.0], 0.9) == 7.0 and quantile([1.0, 2.0], 1.0) == 2.0
+    assert percentile_interval([1.0, 2.0, 3.0], 0.5) == (1.5, 2.5)
+    for p, df in ((0.4, 5), (1.0, 5), (0.9, 0)):
+        with pytest.raises(ValueError):
+            t_quantile(p, df)
+    assert t_quantile(0.5, 5) == pytest.approx(0.0, abs=1e-9)
+    with pytest.raises(ValueError):
+        cluster_t_interval([0.1], 0.9)
+    with pytest.raises(ValueError):
+        expanded_percentile_interval([0.0, 1.0], 0.9, 1)

@@ -116,11 +116,6 @@ def _eq(v: Any, expected: Any, what: str) -> None:
         raise ImportError_(f"{what} must be {expected!r}")
 
 
-def _optional_text(v: Any, what: str) -> None:
-    if v is not None:
-        check_text(v, what, max_chars=2000)
-
-
 def _id_label(v: Any, what: str) -> str:
     if not isinstance(v, str) or not (TASK_ID.fullmatch(v) or RECORD_LABEL.fullmatch(v)):
         raise ImportError_(f"{what} is not a valid task id")
