@@ -47,6 +47,8 @@ CREATE TABLE attempts (
     run_id TEXT NOT NULL,
     trial_id TEXT NOT NULL,
     attempt_no INTEGER NOT NULL CHECK (attempt_no >= 1),
+    -- scorer_error (image-bound scoring, PostgreSQL platform only) is deliberately absent:
+    -- DockerScorer, the only producer for this store, never returns it.
     outcome TEXT NOT NULL
         CHECK (outcome IN ('completed', 'infra_error', 'scorer_timeout', 'invalid_submission')),
     resolved INTEGER CHECK (resolved IN (0, 1)),
